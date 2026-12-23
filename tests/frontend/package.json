@@ -1,0 +1,12 @@
+{
+	"name": "vintage-memories-frontend-tests",
+	"private": true,
+	"license": "GPL-3.0-or-later",
+	"scripts": {
+		"check": "for f in ../../vintage_memories/frontend/js/*.js smoke.js; do node --check \"$f\" || exit 1; done",
+		"test": "node smoke.js"
+	},
+	"devDependencies": {
+		"playwright": "^1.65.2"
+	}
+}
