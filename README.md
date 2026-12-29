@@ -283,6 +283,31 @@ python3 -m vintage_memories compare "/media/me/Old Drive" --with ~/Music\ Collec
   copy doesn't have, zips that can't be opened, folders not looked in and files that can't be read are listed.
 - Every byte is read, so a big drive can take an hour or more.
 
+### Is the music tagged, and named by its tags?
+
+Before adding a drive of music, or at any time for a collection you have, get a report of what needs putting
+right. In the new window, open your music collection. For a drive, choose **Add Files…**, pick it and choose
+**Check the tags**. For the collection itself, choose **Check tags and names** above the list. Or:
+
+```bash
+python3 -m vintage_memories check-tags "/media/me/Old Drive"            # a drive or folder
+python3 -m vintage_memories --archive ~/Music check-tags                # the collection itself
+```
+
+It lists:
+
+- **music that isn't fully tagged**, and what each file lacks;
+- **names that disagree with their tags**, with the name your MusicBrainz Picard script would give. This often
+  shows up a wrong track number or a missing disc number. Names that differ only by `1` for `01`, punctuation or
+  capitals are listed separately, at the end;
+- **music without a cover**, and MP3s whose tags are in another format than Picard's settings say;
+- in a collection, also files in another folder than their tags say, files you've tagged that still wait in
+  `Needs Tagging`, and tags that differ from the collection's own details.
+
+It only reports: nothing is changed or renamed. For a drive, folders are only counted, as a collection files its
+own copies anyway. Without any Picard settings, a drive's names aren't compared with anything. Music inside zips
+isn't looked at. The report goes in `~/Vintage Memories reports`.
+
 ### Try it on a sample first
 
 Before adding a whole drive, take a **test sample** of it: a few of each type of file, copied to a small
@@ -1316,6 +1341,7 @@ Noted to come back to:
 ```bash
 python3 -m vintage_memories add ~/Pictures/Scotland --event "Scotland Trip"
 python3 -m vintage_memories compare "/media/me/Old Drive"           # what's on it that you don't have yet
+python3 -m vintage_memories check-tags "/media/me/Old Drive"        # is its music tagged, and named by its tags
 python3 -m vintage_memories sample "/media/me/Old Drive"            # a few of each type, to test with
 python3 -m vintage_memories email ~/mail/Inbox --search "Auntie Jean"
 python3 -m vintage_memories facebook ~/Downloads/facebook-*.zip --list      # what it holds

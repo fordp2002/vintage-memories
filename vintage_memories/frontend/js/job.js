@@ -17,6 +17,7 @@ VM.job = (function ()
 	const KINDS = {
 		add: { dialog: "dlg-add", title: "Adding to the archive" },
 		compare: { dialog: "dlg-add", title: "Looking for what you don\u2019t have yet" },
+		"check-tags": { dialog: "dlg-add", title: "Checking tags and names" },
 		sample: { dialog: "dlg-add", title: "Taking a test sample" },
 		tagged: { dialog: "dlg-add", title: "Filing what you\u2019ve tagged" },
 		facebook: { dialog: "dlg-facebook", title: "Keeping your Facebook memories" }

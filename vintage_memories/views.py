@@ -105,6 +105,7 @@ def library(eng) -> dict:
            "years": [{"year": y, "count": n} for y, n in cat.years()], "tags": _tag_tree(eng),
            "look": len(needs_look(eng)), "dupes": len({d["item_id"] for d in eng.open_dupes()}),
            "discarded": cat.one("SELECT COUNT(*) FROM discarded")[0], "held": len(eng.held()), "held_name": eng.a.held_in, "family": family,
+           "music": eng.a.kind == MUSIC,
            "due": len(eng.due())}
     if family:
         for key, name, kinds in KIND_GROUPS:

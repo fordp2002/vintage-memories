@@ -135,7 +135,7 @@ class Archive:
     def _naming(self, item, ev=None) -> list[str]:
         """The path parts the naming script gives this track."""
         import json as _json
-        from . import music, tagscript
+        from . import music
         media = _json.loads(item["media"] or "{}")
         media["title"] = item["title"] or Path(item["name"]).stem
         details = _json.loads(ev["details"] or "{}") if ev else None
@@ -151,17 +151,7 @@ class Archive:
                 meta["_multiartist"] = "1"
             elif whole and not meta.get("compilation"):
                 meta.pop("_multiartist", None)
-        t = self.tagging
-        try:
-            parts, _ = tagscript.render_path(t["naming"]["script"], meta, multi_join="; ",
-                                             dir_separator_in_values=t.get("replace_dir_separator") or "_",
-                                             windows=bool(t.get("windows_compatibility", True)),
-                                             ascii_only=bool(t.get("ascii_filenames")),
-                                             underscores=bool(t.get("replace_spaces_with_underscores")),
-                                             replacements=t.get("win_compat_replacements"))
-        except tagscript.ScriptError:
-            parts = []
-        return parts
+        return music.naming_parts(meta, self.tagging)
 
     def close(self) -> None:
         self.cat.close()

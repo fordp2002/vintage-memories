@@ -29,8 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ENGINE_NAME, ENGINE_VERSION, compare, config, facebook, posts, rawpreview, sample, views
-from .collection import FILE as TYPE_FILE, TAGGED, TYPES, read_type
+from . import ENGINE_NAME, ENGINE_VERSION, compare, config, facebook, posts, rawpreview, sample, tagcheck, views
+from .collection import FILE as TYPE_FILE, MUSIC, TAGGED, TYPES, read_type
 from .dates import parse_user_date
 from .engine import Engine
 from .kinds import CHOOSABLE, RAW_PHOTOS
@@ -447,6 +447,25 @@ def compare_drive(s: Session, body: dict) -> dict:
     return {}
 
 
+def check_tags(s: Session, body: dict) -> dict:
+    """Report whether the music in these folders (none given: in this collection) is tagged, and named by its
+    tags. Nothing is changed or added."""
+    root = s.engine.a.root
+    if s.engine.a.kind != MUSIC:
+        raise Refused("Only music is checked against its tags. Open a music collection first.")
+    paths = _paths(body) if body.get("paths") else []
+    for p in (p.resolve() for p in paths):
+        if p == root.resolve() or root.resolve() in p.parents:
+            raise Refused(f"{p} is in this collection. Use Check tags and names, above the list, for that.")
+
+    def work(_eng, progress, stopping):
+        r = tagcheck.check(paths, root, progress, stopping) if paths else tagcheck.check_collection(root, progress, stopping)
+        return {"text": r.text(), "added": 0, "problems": r.problems[:50], "more_problems": max(0, len(r.problems) - 50),
+                "notes": [f"The report, with every file listed, is {r.path}"], "event": None}
+    s.start_job("check-tags", work, changes=False)
+    return {}
+
+
 def take_sample(s: Session, body: dict) -> dict:
     """Copy a few of each type of file to a small folder of its own, to test with. The archive isn't touched."""
     paths = _paths(body, "Choose the folders to take a sample of first.")
@@ -749,6 +768,8 @@ class Handler(BaseHTTPRequestHandler):
             return add_things(s, body)
         if what == "compare":
             return compare_drive(s, body)
+        if what == "check-tags":
+            return check_tags(s, body)
         if what == "sample":
             return take_sample(s, body)
         if what == "tagged":

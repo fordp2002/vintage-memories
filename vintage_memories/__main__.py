@@ -4,6 +4,7 @@
 #   python3 -m vintage_memories app [--browser]                   the new window (being built: look and edit)
 #   python3 -m vintage_memories add FILES/FOLDERS [--event NAME]  add things from the command line
 #   python3 -m vintage_memories compare FOLDERS                   what's on a drive that you don't have yet
+#   python3 -m vintage_memories check-tags [FOLDERS]              is the music tagged, and named by its tags
 #   python3 -m vintage_memories sample FOLDERS [--to FOLDER]      copy a few of each type of file, to test with
 #   python3 -m vintage_memories tagged                            file what you've tagged in Needs Tagging
 #   python3 -m vintage_memories email MAILBOX [--search WORDS]    keep matching emails
@@ -47,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("paths", nargs="+")
     p.add_argument("--with", dest="archives", nargs="+", metavar="ARCHIVE",
                    help="the archives to compare it with (default: all those you've opened lately)")
+    p.add_argument("--to", help="where to write the report (default: in ~/Vintage Memories reports)")
+    p = sub.add_parser("check-tags", help="report music that isn't fully tagged, or whose name doesn't agree with its "
+                                          "tags (nothing is changed)")
+    p.add_argument("paths", nargs="*", help="a drive or folders (default: the music collection at --archive)")
     p.add_argument("--to", help="where to write the report (default: in ~/Vintage Memories reports)")
     p = sub.add_parser("sample", help="copy a few of each type of file from a drive to a small folder, to test "
                                          "with, and report what the drive holds (the drive is only read)")
@@ -139,6 +144,8 @@ def main(argv: list[str] | None = None) -> int:
         return _sample(args)
     if args.cmd == "compare":
         return _compare(args, cfg)
+    if args.cmd == "check-tags":
+        return _check_tags(args, Path(root).expanduser())
 
     from .emails import list_messages
     from .engine import Engine
@@ -360,6 +367,27 @@ def _compare(args, cfg: dict) -> int:
         print(e)
         return 1
     print("Compared with: " + (", ".join(a[0] for a in r.archives) or "no archives"))
+    print(f"{r.text()}\nReport: {r.path}")
+    return 0
+
+
+def _check_tags(args, root: Path) -> int:
+    from . import tagcheck
+    from .collection import MUSIC, read_type
+    paths = [Path(p).expanduser() for p in args.paths]
+    missing = [p for p in paths or [root] if not p.exists()]
+    if missing:
+        print(f"Not found: {missing[0]}")
+        return 1
+    if len(paths) == 1 and read_type(paths[0]) == MUSIC:
+        root, paths = paths[0], []                          # a collection, named instead of given with --archive
+    to = Path(args.to) if args.to else None
+    try:
+        r = tagcheck.check(paths, root if read_type(root) == MUSIC else None, report_to=to) if paths else \
+            tagcheck.check_collection(root, report_to=to)
+    except ValueError as e:
+        print(e)
+        return 1
     print(f"{r.text()}\nReport: {r.path}")
     return 0
 

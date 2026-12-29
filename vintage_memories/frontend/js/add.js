@@ -9,6 +9,9 @@
  * Or just look: a report of what's there that none of your archives has yet
  * (compare.py), before or after adding a drive.
  *
+ * Or check the tags, for a music collection: a report of music that isn't tagged, or
+ * whose name doesn't agree with its tags (tagcheck.py).
+ *
  * Or just a test: a few of each type of file are copied to a small folder of their
  * own (sample.py), and nothing goes into the archive.
  *
@@ -216,6 +219,7 @@ VM.add = (function ()
 		// just looking, or just a test: what would go into the archive doesn't apply
 		const adding = el("input", { type: "radio", name: "add-how", id: "add-now" });
 		const looking = el("input", { type: "radio", name: "add-how", id: "add-compare" });
+		const tags = el("input", { type: "radio", name: "add-how", id: "add-check-tags" });
 		const test = el("input", { type: "radio", name: "add-how", id: "add-test" });
 		adding.checked = true;
 		const few = el("input", { type: "number", id: "add-few", min: "1", max: "100", value: "5" });
@@ -234,9 +238,9 @@ VM.add = (function ()
 				}
 			});
 			nameField.hidden = !adding.checked || pick.value !== NEW;
-			add.textContent = test.checked ? "Copy a sample" : looking.checked ? "Look" : "Add";
+			add.textContent = test.checked ? "Copy a sample" : looking.checked ? "Look" : tags.checked ? "Check" : "Add";
 		}
-		[adding, looking, test].forEach(function (b)
+		[adding, looking, tags, test].forEach(function (b)
 		{
 			b.addEventListener("change", chose);
 		});
@@ -252,7 +256,7 @@ VM.add = (function ()
 
 		function instead()
 		{
-			const what = looking.checked ? "compare" : "sample";
+			const what = looking.checked ? "compare" : tags.checked ? "check-tags" : "sample";
 			const body = { paths: chosen.slice() };
 			if (what === "sample")
 			{
@@ -279,6 +283,7 @@ VM.add = (function ()
 			[
 				choice(adding, "Add them", "What\u2019s new is copied into this archive."),
 				choice(looking, "Just look: what\u2019s there that I don\u2019t have yet?", "Compares everything with all the archives you\u2019ve opened lately, and writes a report (in Vintage Memories reports, in your home folder). Nothing is added. A big drive can take an hour or more."),
+				lib.music ? choice(tags, "Check the tags: is the music tagged, and named by its tags?", "Compares each file\u2019s name with what your MusicBrainz Picard settings make of its tags, and writes a report (in Vintage Memories reports, in your home folder). Nothing is added or changed.") : null,
 				choice(test, "Just a test: copy a few of each type of file", "They go in a small folder of their own (in Vintage Memories tests, in your home folder), with a report of everything there. Nothing is added to this archive.")
 			]),
 			fewField,

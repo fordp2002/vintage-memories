@@ -767,6 +767,44 @@ async function run(page, address)
 	});
 	await saved();
 	assert.ok(!(await page.locator(".navrow.dropout").isVisible()), "the drag has ended");
+
+	// a music collection: is the music tagged, and named by its tags?
+	assert.ok(await page.locator("#check-tags").isHidden(), "not in a family archive");
+	const drive = path.join(tmp, "Old Drive");
+	const music = path.join(tmp, "Music");
+	fs.mkdirSync(drive);
+	fs.mkdirSync(music);
+	fs.writeFileSync(path.join(music, ".archive-collection.json"), "{\"type\": \"music\"}");
+	execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=duration=3", path.join(drive, "tune.mp3")]);
+	await page.evaluate(function (folder)
+	{
+		return VM.api.post("archive/open", { path: folder });
+	}, music);
+	await page.reload();
+	await page.waitForFunction(function ()
+	{
+		return window.VM && VM.app && VM.app.library() && VM.app.library().music;
+	});
+	await page.getByRole("button", { name: "Add Files…" }).click();
+	await page.locator("#dlg-add textarea").fill(drive);
+	await page.locator("#add-check-tags").check();
+	await shot("check-tags");
+	await page.locator("#dlg-add").getByRole("button", { name: "Check", exact: true }).click();
+	await page.locator("#dlg-add").getByRole("heading", { name: "Done" }).waitFor();
+	assert.ok((await page.locator("#dlg-add").textContent()).includes("0 fully tagged, 1 not."));
+	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
+	assert.ok(await page.locator("#check-tags").isHidden(), "nothing in it to check yet");
+	await page.getByRole("button", { name: "Add Files…" }).click();
+	await page.locator("#dlg-add textarea").fill(drive);
+	await page.locator("#dlg-add").getByRole("button", { name: "Add", exact: true }).click();
+	await page.locator("#dlg-add").getByRole("heading", { name: "Done" }).waitFor();
+	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
+	await page.locator("#check-tags").click();
+	await page.locator("#dlg-add").getByRole("heading", { name: "Done" }).waitFor();
+	await shot("check-tags-done");
+	assert.ok((await page.locator("#dlg-add").textContent()).includes("0 fully tagged, 1 not."));
+	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
+	await shot("check-tags-button");
 	assert.deepStrictEqual(errors, []);
 }
 

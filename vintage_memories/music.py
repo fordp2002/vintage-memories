@@ -242,6 +242,20 @@ def picard_metadata(media: dict, album: dict | None, album_name: str | None, tra
     return {k: v for k, v in m.items() if v not in (None, "", [])}
 
 
+def naming_parts(meta: dict, prefs: dict) -> list[str]:
+    """The folders and name a naming script gives a track, from picard_metadata ([]: the script has a mistake in it)."""
+    from . import tagscript
+    try:
+        return tagscript.render_path(prefs["naming"]["script"], meta, multi_join="; ",
+                                     dir_separator_in_values=prefs.get("replace_dir_separator") or "_",
+                                     windows=bool(prefs.get("windows_compatibility", True)),
+                                     ascii_only=bool(prefs.get("ascii_filenames")),
+                                     underscores=bool(prefs.get("replace_spaces_with_underscores")),
+                                     replacements=prefs.get("win_compat_replacements"))[0]
+    except tagscript.ScriptError:
+        return []
+
+
 def filter_genres_for(genres: list[str], prefs: dict) -> list[str]:
     from .picard import filter_genres
     return filter_genres(genres, prefs) if prefs else genres[:3]

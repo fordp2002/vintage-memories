@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import time
 from datetime import datetime
 
@@ -456,6 +457,32 @@ def test_filing_what_you_have_tagged(page, tmp_path):
     page.post("tagged")
     assert _job_done(page)["result"]["text"] == "1 filed by their tags. 0 still to tag."
     assert page.get("library")["held"] == 0 and page.get("items?view=all")["items"][0]["title"] == "Flying"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_checking_tags(page, tmp_path, monkeypatch):
+    from test_music import tone
+    from vintage_memories.collection import write_type
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    page.post("check-tags", 400)                                              # not in a family archive
+    assert page.get("library")["music"] is False
+    root = tmp_path / "Music"
+    write_type(root, "music")
+    page.post("archive/open", path=str(root))
+    drive = tmp_path / "Old Drive"
+    drive.mkdir()
+    tone(drive / "a.mp3", 440, 3)
+    page.post("check-tags", paths=[str(drive)])
+    job = _job_done(page)
+    assert job["what"] == "check-tags" and "0 fully tagged, 1 not." in job["result"]["text"], job
+    page.post("add", paths=[str(drive)])
+    _job_done(page)
+    before = page.get("status")["revision"]
+    page.post("check-tags", 400, paths=[str(root / "Needs Tagging")])
+    page.post("check-tags")
+    assert "Looked at 1 music files" in _job_done(page)["result"]["text"] and page.get("library")["music"] is True
+    assert page.get("status")["revision"] == before
+    assert len(list((tmp_path / "home" / "Vintage Memories reports").glob("*music tags*.txt"))) == 2
 
 
 def test_no_changes_while_adding(page):

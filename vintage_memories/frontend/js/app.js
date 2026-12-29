@@ -79,6 +79,7 @@ VM.app = (function ()
 		$("view-note").textContent = data.note;
 		$("view-note").hidden = !data.note;
 		$("tagged").hidden = view !== "held" || (library || {}).held_name !== "Needs Tagging";
+		$("check-tags").hidden = !(library || {}).music || !library.total || (view !== "all" && view !== "held");
 		controls();
 		VM.grid.render(data, { keep: keep, newest: newest[orderKey()], by: groupBy() });
 		VM.library.mark(view);
@@ -293,14 +294,17 @@ VM.app = (function ()
 	{
 		show("look");
 	});
-	$("tagged").addEventListener("click", function ()
+	["tagged", "check-tags"].forEach(function (what)
 	{
-		VM.api.post("tagged", {}).then(function ()
+		$(what).addEventListener("click", function ()
 		{
-			VM.job.follow("tagged");
-		}, function (e)
-		{
-			VM.ui.toast(e.message, true);
+			VM.api.post(what, {}).then(function ()
+			{
+				VM.job.follow(what);
+			}, function (e)
+			{
+				VM.ui.toast(e.message, true);
+			});
 		});
 	});
 	$("btn-dupes").addEventListener("click", function ()
