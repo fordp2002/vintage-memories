@@ -29,7 +29,7 @@ from pathlib import Path
 from . import projects
 from .collection import COLLECTIONS
 from .engine import COVER_NAMES
-from .kinds import AUDIO, CONTAINERS, EXT_KIND, JUNK_DIRS, KIND_NAMES, PHOTO, is_junk
+from .kinds import AUDIO, CONTAINERS, EXT_KIND, KIND_NAMES, PHOTO, is_junk, is_junk_dir
 from .library import copy_dated
 
 FEW = 5                             # of each type
@@ -214,7 +214,7 @@ def _look(r: Report, roots: list[tuple[Path, str]], few: int, max_file: int, des
                 continue
             system = _systems(dirnames) if d == root else set()
             r.systems += [str(d / n) for n in sorted(system)]
-            dirnames[:] = sorted(n for n in dirnames if n.lower() not in JUNK_DIRS and n not in system
+            dirnames[:] = sorted(n for n in dirnames if not is_junk_dir(n) and n not in system
                                  and not (d / n).is_symlink() and (d / n).resolve() != dest)
             count(d, filenames, label, f"{label}/{rel.parts[0]}" if rel.parts else label)
 

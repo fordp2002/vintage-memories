@@ -30,11 +30,10 @@ from . import fingerprints as fp
 from . import formats, progsettings, projects, share
 from .collection import COLLECTIONS, FAMILY, MUSIC, TAGGED, TYPES, read_type
 from .engine import COVER_NAMES, Engine
-from .kinds import AUDIO, CONTAINERS, EXT_KIND, JUNK_DIRS, OTHER, PHOTO, SETTINGS, VIDEO, is_junk
+from .kinds import AUDIO, CONTAINERS, EXT_KIND, OTHER, PHOTO, SETTINGS, VIDEO, is_bin, is_junk, is_junk_dir
 from .library import Archive
 from .sample import _systems, collections_for, size, type_of
 
-BINS = {"$recycle.bin", "recycler", ".trash"}
 MAX_MEMBER = 200 * 1000 ** 2        # a bigger file inside a zip is compared by its bytes only
 AT_ONCE = 4
 
@@ -256,8 +255,8 @@ def _walk(roots: list[Path], archives: list[Path], r: Report, progress, cancel) 
                 continue
             system = _systems(dirnames) if d == root else set()
             r.systems += [str(d / n) for n in sorted(system)]
-            r.bins += [str(d / n) for n in dirnames if n.lower() in BINS]
-            dirnames[:] = sorted(n for n in dirnames if n.lower() not in JUNK_DIRS and n not in system and not (d / n).is_symlink()
+            r.bins += [str(d / n) for n in dirnames if is_bin(n)]
+            dirnames[:] = sorted(n for n in dirnames if not is_junk_dir(n) and n not in system and not (d / n).is_symlink()
                                  and (d / n) not in archives)
             sounds = any(EXT_KIND.get(Path(n).suffix.lower()) == AUDIO for n in filenames)
             for n in sorted(filenames):
@@ -373,7 +372,7 @@ def _inside(f: Path, n: int, sha: str, known: _Archives, r: Report, work: Path, 
                     r.stopped = True
                     return True
                 inner = Path(info.filename)
-                if info.is_dir() or is_junk(inner) or JUNK_DIRS & {x.lower() for x in inner.parts[:-1]}:
+                if info.is_dir() or is_junk(inner) or any(is_junk_dir(x) for x in inner.parts[:-1]):
                     continue
                 ext = inner.suffix.lower()
                 if info.flag_bits & 1 or ext in CONTAINERS:
@@ -466,7 +465,7 @@ def report(r: Report, paths: list[Path]) -> str:
             ("ALBUM COVERS", "Pictures beside music. They go into the album with the music, and aren't compared.", r.covers),
             ("SOFTWARE PROJECTS", "Kept whole by a family archive, so their files weren't compared.", r.projects),
             ("INSTALLED SYSTEMS AND PROGRAMS", "Not looked in.", r.systems),
-            ("RECYCLE BINS", "Not looked in.", r.bins),
+            ("RECYCLE BINS", "Not looked in, and left out if you add the drive. To see what's in one, look at it by itself.", r.bins),
             ("LEFT OUT", "You chose to leave these folders out, so they weren't looked in.", r.left)):
         if lines:
             out += ["", "", f"{title} ({len(lines):,})", "", about, ""] + [f"  {x}" for x in lines]

@@ -49,7 +49,7 @@ from .catalogue import TOP
 from .convert import convert
 from .dates import file_date, find_date, iso, parse_iso, utc_now
 from .emails import MessageSummary, message_bytes, render
-from .kinds import (AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, JUNK_DIRS, OTHER, PHOTO, PLAYLIST, RAW_PHOTOS, SETTINGS, VIDEO, is_cover, is_junk, kind_of,
+from .kinds import (AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, OTHER, PHOTO, PLAYLIST, RAW_PHOTOS, SETTINGS, VIDEO, is_cover, is_junk, is_junk_dir, kind_of,
                     looks_like_eml, looks_like_mbox)
 from .library import Archive, copy_dated, safe_name, sha256_file
 from .site import SiteBuilder
@@ -339,7 +339,7 @@ class Engine:
                         out.append((d, p))              # a software project: one clean snapshot, not its build
                         dirnames[:] = []
                         continue
-                    dirnames[:] = sorted(n for n in dirnames if n.lower() not in JUNK_DIRS
+                    dirnames[:] = sorted(n for n in dirnames if not is_junk_dir(n)
                                          and not (d / n).is_symlink() and (d / n).resolve() != self.a.root
                                          and d / n not in leave)
                     for fn in sorted(filenames):

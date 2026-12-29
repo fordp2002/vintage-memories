@@ -13,7 +13,7 @@ import pytest
 from test_collections import make, midi, put
 from test_music import tone
 from test_needs_tagging import FLYING, HITS, TAGS, as_picard, needs_ffmpeg, tagged
-from vintage_memories import compare
+from vintage_memories import compare, share
 from vintage_memories.__main__ import main
 from vintage_memories.compare import AGAIN, DISCARDED, KEPT, LOST, NEW, RETAG
 
@@ -72,6 +72,22 @@ def test_when_everything_is_kept(tmp_path):
     assert not r.all_kept and r.closed and "Not everything could be compared" in r.text()
     assert not look(drive, eng.a.root, cancel=lambda: True).all_kept
     assert states(look(drive)) == {"a.mid": NEW}                # no archives at all
+
+
+@pytest.mark.parametrize("name", [".Trash-1000", ".Trash", ".Trashes", "$RECYCLE.BIN", "RECYCLER", "Recycled"])
+def test_recycle_bins_are_left_out_but_mentioned(tmp_path, name):
+    eng = make("midi", tmp_path)
+    drive = tmp_path / "Two"
+    put(drive, "a.mid", FLYING)
+    put(drive / name / "files", "deleted.mid", OTHER)
+    put(drive / "Trash-1000 songs", "b.mid", FLYING)             # not a bin
+    r = look(drive, eng.a.root)
+    assert states(r) == {"a.mid": NEW, "b.mid": AGAIN} and r.bins == [str(drive / name)] and not r.all_kept
+    assert str(drive / name) in (tmp_path / "report.txt").read_text()
+    assert [p.name for p in share.inside(drive)] == ["Trash-1000 songs"]
+    eng.import_paths([drive])
+    assert len(eng.cat.items("1")) == 1
+    assert states(look(drive / name, eng.a.root)) == {"deleted.mid": NEW}    # offered by itself
 
 
 def test_inside_zips(tmp_path):

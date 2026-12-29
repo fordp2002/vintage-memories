@@ -282,6 +282,8 @@ python3 -m vintage_memories compare "/media/me/Old Drive" --with ~/Music\ Collec
   the archive.
 - It says **everything is in your archives** only when nothing is in doubt. New files, tags your archive's
   copy doesn't have, zips that can't be opened, folders not looked in and files that can't be read are listed.
+- **Recycle bins are left out,** here and when adding, whether they're from Windows, a Mac or Linux. The report
+  says where they are. To see what's in one, or add from it, choose the bin itself.
 - Every byte is read, so a big drive can take an hour or more.
 
 ### Different folders to different collections

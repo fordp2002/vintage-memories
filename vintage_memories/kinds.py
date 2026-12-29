@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from . import progsettings
@@ -57,8 +58,18 @@ RAW_PHOTOS = {".cr2", ".crw", ".nef", ".nrw", ".arw", ".srf", ".sr2", ".dng", ".
 # Files that are never worth keeping (system clutter).
 JUNK_NAMES = {"thumbs.db", ".ds_store", "desktop.ini", "zbthumbnail.info", "picasa.ini", ".picasa.ini",
               "albumart_small.jpg", "folder.jpg", "ehthumbs.db", "ehthumbs_vista.db"}
-JUNK_DIRS = {"__macosx", ".thumbnails", ".trash", "$recycle.bin", "recycler", "system volume information",
-             ".git", ".cache", "@eadir", ".@__thumb"}
+JUNK_DIRS = {"__macosx", ".thumbnails", "system volume information", ".git", ".cache", "@eadir", ".@__thumb"}
+# Recycle bins: Windows' (three generations of it), a Mac's, and Linux's, which has your user number on the end
+BINS = re.compile(r"\$recycle\.bin|recycled|recycler|\.trash|\.trashes|\.trash-\d+", re.I)
+
+
+def is_bin(folder_name: str) -> bool:
+    return bool(BINS.fullmatch(folder_name))
+
+
+def is_junk_dir(folder_name: str) -> bool:
+    """A folder to pass by: clutter, or things you've deleted. (Offer a bin by itself, and it is looked in.)"""
+    return folder_name.lower() in JUNK_DIRS or is_bin(folder_name)
 
 
 def is_junk(path: Path) -> bool:

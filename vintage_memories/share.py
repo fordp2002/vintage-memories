@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .collection import COLLECTIONS, FAMILY, MUSIC
-from .kinds import JUNK_DIRS
+from .kinds import is_junk_dir
 from .sample import collections_for
 
 DEPTH = 4                   # how far down to look for folders you've chosen for before
@@ -67,7 +67,7 @@ def takes(kind: str, ext: str) -> bool:
 def inside(folder: Path) -> list[Path]:
     """The folders in a folder that adding it would go into."""
     with os.scandir(folder) as d:
-        found = [e.name for e in d if e.is_dir(follow_symlinks=False) and e.name.lower() not in JUNK_DIRS]
+        found = [e.name for e in d if e.is_dir(follow_symlinks=False) and not is_junk_dir(e.name)]
     return [folder / n for n in sorted(found, key=str.casefold)]
 
 
