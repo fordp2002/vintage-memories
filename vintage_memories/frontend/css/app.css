@@ -995,6 +995,86 @@ textarea
 	text-align: left;
 }
 
+/* which collection each folder goes to */
+.folders,
+.folders ul
+{
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.folders
+{
+	max-height: 38vh;
+	overflow: auto;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: 6px 10px;
+}
+
+.folders ul
+{
+	padding-left: 18px;
+}
+
+.folder
+{
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 3px 0;
+	font-size: 12px;
+}
+
+.folder > :first-child
+{
+	flex: 0 0 18px;
+}
+
+.folder .mono
+{
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.folder select
+{
+	flex: 0 0 48%;
+	min-width: 0;
+	color: var(--muted);
+}
+
+.folders li.chosen > .folder select
+{
+	color: var(--text);
+}
+
+.share
+{
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.share .making
+{
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	padding: 10px;
+}
+
+.share .making[hidden]
+{
+	display: none;
+}
+
 /* ------------------------------------------------------------ the timeline: days, events, posts */
 
 .gridwrap

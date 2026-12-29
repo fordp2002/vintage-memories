@@ -29,12 +29,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ENGINE_NAME, ENGINE_VERSION, compare, config, facebook, posts, rawpreview, sample, tagcheck, views
-from .collection import FILE as TYPE_FILE, MUSIC, TAGGED, TYPES, read_type
+from . import ENGINE_NAME, ENGINE_VERSION, compare, config, facebook, posts, rawpreview, sample, share, tagcheck, views
+from .collection import FILE as TYPE_FILE, MUSIC, TAGGED, TYPES, read_type, write_type
 from .dates import parse_user_date
 from .engine import Engine
 from .kinds import CHOOSABLE, RAW_PHOTOS
-from .library import Archive
+from .library import Archive, safe_name
 
 FRONTEND = Path(__file__).resolve().parent / "frontend"
 PAGE_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -86,11 +86,14 @@ class Session:
             path = str(new.a.root)
             self.cfg["recent"] = [path] + [r for r in self.cfg.get("recent", []) if r != path and Path(r).exists()][:9]
             self.cfg["archive_root"] = path
-            if self.remember:
-                try:
-                    config.save(self.cfg)
-                except OSError:
-                    pass
+            self.keep_settings()
+
+    def keep_settings(self) -> None:
+        if self.remember:
+            try:
+                config.save(self.cfg)
+            except OSError:
+                pass
 
     def _log(self, text: str) -> None:
         self.message = text
@@ -386,6 +389,126 @@ def _paths(body: dict, needed: str = "Choose the download first: its .zip files,
     return out
 
 
+def _place(root: Path) -> dict:
+    return {"path": str(root), "name": root.name, "type_name": TYPES[read_type(root)]}
+
+
+def list_folders(s: Session, body: dict) -> dict:
+    """What was chosen to add, with where each could go, and where folders of the same names went last time."""
+    roots = share.given(_paths(body, "Choose the folders first."))
+    archives = config.archives(s.cfg, s.engine.a.root)
+    return {"folders": [{"path": str(p), "name": p.name or str(p), "file": p.is_file()} for p in roots],
+            "places": [_place(a) for a in archives], "here": str(archives[0]), "beside": str(archives[0].parent),
+            "types": [{"id": k, "name": v} for k, v in TYPES.items()],
+            "offered": [{"path": str(p), "to": str(to) if to else ""}
+                        for p, to in share.remembered(s.cfg, roots, archives).items()]}
+
+
+def folders_in(body: dict) -> dict:
+    p = Path(_words(body, "path", "Choose a folder first."))
+    try:
+        return {"folders": [{"path": str(f), "name": f.name, "file": False} for f in share.inside(p)]}
+    except OSError as e:
+        raise Refused(f"{p} couldn't be looked in: {e.strerror or e}")
+
+
+def new_archive(s: Session, body: dict) -> dict:
+    """A new, empty archive or collection, to put things in. The one that's open stays open."""
+    name = _words(body, "name", "Please give the new collection a name.").strip()
+    if safe_name(name) != name:
+        raise Refused(f"That name can't be used for a folder. This one can: {safe_name(name)}")
+    if body.get("type") not in TYPES:
+        raise Refused("Choose what the collection holds.")
+    folder = Path(_words(body, "folder", "Choose the folder to make it in.").strip()).expanduser().resolve()
+    if not folder.is_dir():
+        raise Refused(f"{folder} isn't there.")
+    if any(is_archive(p) for p in (folder, *folder.parents)):
+        raise Refused(f"{folder} is inside an archive. Choose a folder outside it.")
+    root = folder / name
+    if root.exists():
+        raise Refused(f"{root} is there already.")
+    try:
+        write_type(root, body["type"])
+    except OSError as e:
+        raise Refused(f"It couldn't be made in {folder}: {e.strerror or e}")
+    recent = s.cfg.get("recent", [])
+    s.cfg["recent"] = recent[:1] + [str(root)] + recent[1:9]
+    s.keep_settings()
+    return _place(root)
+
+
+def _choices(s: Session, body: dict, paths: list[Path]) -> dict | None:
+    """Which archive each folder goes to (None: nobody said, so they all go to the one that's open)."""
+    split = body.get("split")
+    if split is None:
+        return None
+    if not isinstance(split, list) or not all(isinstance(x, dict) and isinstance(x.get("path"), str) and
+                                              isinstance(x.get("to"), str) for x in split):
+        raise Refused("Say where each folder goes.")
+    roots, archives = share.given(paths), config.archives(s.cfg, s.engine.a.root)
+    out: dict = {}
+    for x in split:
+        p, to = Path(x["path"]), Path(x["to"]) if x["to"] else None
+        if to and (to not in archives or not is_archive(to) and to != s.engine.a.root.resolve()):
+            raise Refused(f"{to} isn't an archive you've opened lately.")
+        if not any(p == r or r in p.parents for r in roots) or not p.exists():
+            raise Refused(f"{p} isn't in what you chose.")
+        out[p] = to
+    if missing := [r for r in roots if r not in out]:
+        raise Refused(f"Say where {missing[0]} goes.")
+    if not any(out.values()):
+        raise Refused("Every folder is left out, so there's nothing to do.")
+    for p, to in out.items():
+        for a in archives:
+            if to and (p == a or a in p.parents):
+                raise Refused(f"{p} is in one of your archives ({a.name}) already.")
+    forget = [Path(p) for p in body.get("forget", []) if isinstance(p, str)]
+    share.remember(s.cfg, roots, out, forget)
+    s.keep_settings()
+    return out
+
+
+def add_shared(s: Session, choices: dict) -> None:
+    """Add each folder to the archive chosen for it, one archive after another."""
+    def work(_eng, progress, stopping):
+        notes, problems, added, here = [], [], 0, 0
+        for part in share.shares(choices):
+            if not part.archive:
+                notes.append("Left out: " + ", ".join(p.name for p in part.roots) + ".")
+                continue
+            name = part.archive.name
+            if stopping():
+                notes.append(f"{name}: not started.")
+                continue
+
+            def on(done, total, text):
+                progress(done, total, f"{name}: {text}" if text else name)
+
+            def put(eng):
+                return eng.import_paths(part.roots, progress=on, cancel=stopping, leave=part.leave)
+            try:
+                if part.archive == s.engine.a.root.resolve():
+                    r = s.change(put)
+                    here = r.added
+                else:
+                    eng = Engine(Archive(part.archive), log=s._log, settings=config.engine_settings(s.cfg))
+                    try:
+                        r = put(eng)
+                        eng.build_pages()
+                    finally:
+                        eng.a.close()
+            except Exception as e:                      # the others can still be added to
+                problems.append(f"{name}: adding to it didn't finish: {e}")
+                notes.append(f"{name}: this didn't finish. See the problems below.")
+                continue
+            added += r.added
+            notes.append(f"{name}: {r.text()}")
+            problems += [f"{name}: {p}" for p in r.problems]
+        return {"text": f"{added:,} added in all.", "added": here, "problems": problems[:50],
+                "more_problems": max(0, len(problems) - 50), "notes": notes, "event": None}
+    s.start_job("add", work, changes=False)
+
+
 def add_things(s: Session, body: dict) -> dict:
     """Add files and folders (everything in them, sub-folders too), in the background. Optionally all into
     one event: one there already (event: its id) or a new one (new_event: its name)."""
@@ -403,13 +526,17 @@ def add_things(s: Session, body: dict) -> dict:
         if keep not in config.RAW_PAIRS:
             raise Refused("Choose what to keep of photos stored both as RAW and JPEG.")
         s.cfg["raw_pairs"] = eng.settings["raw_pairs"] = keep        # remembered for next time
-        if s.remember:
-            try:
-                config.save(s.cfg)
-            except OSError:
-                pass
+        s.keep_settings()
     if event is None and body.get("new_event") is not None and not new_name:
         raise Refused("Please give the new event a name.")
+    if s.busy():
+        raise Refused("Something is still being added. Wait for it to finish, or stop it.")
+    choices = _choices(s, body, paths)
+    if choices:
+        if event is not None or new_name:
+            raise Refused("Things going to several collections can't all be put in one event.")
+        add_shared(s, choices)
+        return {}
 
     def work(eng, progress, stopping):
         ev = eng.new_event(new_name) if event is None and new_name else event
@@ -437,9 +564,12 @@ def compare_drive(s: Session, body: dict) -> dict:
         for a in archives:
             if p == a or a in p.parents:
                 raise Refused(f"{p} is in one of your archives ({a.name}) already.")
+    if s.busy():
+        raise Refused("Something is still being added. Wait for it to finish, or stop it.")
+    choices = _choices(s, body, paths)
 
     def work(_eng, progress, stopping):
-        r = compare.look(paths, archives, progress=progress, cancel=stopping)
+        r = compare.look(paths, archives, progress=progress, cancel=stopping, choices=choices)
         return {"text": r.text(), "added": 0, "problems": r.problems[:50], "more_problems": max(0, len(r.problems) - 50),
                 "notes": ["Compared with " + (", ".join(a[0] for a in r.archives) or "no archives") + ".",
                           f"The report, with every new file listed, is {r.path}"], "event": None}
@@ -766,6 +896,12 @@ class Handler(BaseHTTPRequestHandler):
             return s.change(lambda eng: CHANGES[what](eng, body))
         if what == "add":
             return add_things(s, body)
+        if what == "folders":
+            return list_folders(s, body)
+        if what == "folders/in":
+            return folders_in(body)
+        if what == "archive/new":
+            return new_archive(s, body)
         if what == "compare":
             return compare_drive(s, body)
         if what == "check-tags":

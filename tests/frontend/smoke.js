@@ -805,6 +805,57 @@ async function run(page, address)
 	assert.ok((await page.locator("#dlg-add").textContent()).includes("0 fully tagged, 1 not."));
 	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
 	await shot("check-tags-button");
+
+	// different folders to different collections, one of them new
+	const dlg = page.locator("#dlg-add");
+	const goes = function (folder)
+	{
+		return dlg.getByLabel("Where " + folder + " goes", { exact: true });
+	};
+	const second = path.join(tmp, "Second Drive");
+	[["Old Drive", "Songs/Alex"], ["Old Drive", "Songs/Dad"], ["Old Drive", "Letters"], ["Second Drive", "Songs/Alex"], ["Second Drive", "New"]].forEach(function (d)
+	{
+		fs.mkdirSync(path.join(tmp, d[0], d[1]), { recursive: true });
+	});
+	execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=700:duration=3", path.join(drive, "Songs", "Alex", "hers.mp3")]);
+	fs.writeFileSync(path.join(drive, "Letters", "dear.txt"), "Dear Dad");
+	await page.getByRole("button", { name: "Add Files…" }).click();
+	await dlg.locator("textarea").fill(drive);
+	await page.locator("#add-split").click();
+	await goes("Letters").selectOption("");
+	await dlg.getByRole("button", { name: "Show the folders in Songs" }).click();
+	await goes("Alex").selectOption({ label: "A new collection…" });
+	await page.locator("#share-name").fill("Alex's Music");
+	await shot("share-new");
+	await dlg.getByRole("button", { name: "Make it" }).click();
+	await until("it goes to the new one", async function ()
+	{
+		return await goes("Alex").inputValue() === path.join(tmp, "Alex's Music");
+	});
+	assert.strictEqual(await goes("Dad").inputValue(), "same");
+	await shot("share");
+	await dlg.getByRole("button", { name: "Add", exact: true }).click();
+	await dlg.getByRole("heading", { name: "Done" }).waitFor();
+	await shot("share-done");
+	const told = await dlg.textContent();
+	assert.ok(told.includes("1 added in all.") && told.includes("Alex's Music: 1 added") && told.includes("Left out: Letters."), told);
+	await dlg.getByRole("button", { name: "OK" }).click();
+	// the next drive: the same folders are offered as they were, and nothing is added until they've been seen
+	await page.getByRole("button", { name: "Add Files…" }).click();
+	await dlg.locator("textarea").fill(second);
+	await dlg.getByRole("button", { name: "Add", exact: true }).click();
+	await goes("Alex").waitFor();
+	assert.strictEqual(await goes("Alex").inputValue(), path.join(tmp, "Alex's Music"));
+	assert.ok(await page.locator("#share-offered").isVisible() && await dlg.getByRole("button", { name: "Add", exact: true }).isEnabled());
+	assert.ok(await page.evaluate(function ()
+	{
+		return document.querySelector(".folders").getBoundingClientRect().bottom <= window.innerHeight;
+	}), "the folders are in sight");
+	await shot("share-offered");
+	await page.locator("#add-split").click();
+	await page.waitForTimeout(300);
+	assert.strictEqual(await dlg.locator(".folders").count(), 0, "not wanted after all");
+	await dlg.getByRole("button", { name: "Cancel" }).click();
 	assert.deepStrictEqual(errors, []);
 }
 

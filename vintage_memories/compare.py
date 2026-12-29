@@ -27,7 +27,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from . import fingerprints as fp
-from . import formats, progsettings, projects
+from . import formats, progsettings, projects, share
 from .collection import COLLECTIONS, FAMILY, MUSIC, TAGGED, TYPES, read_type
 from .engine import COVER_NAMES, Engine
 from .kinds import AUDIO, CONTAINERS, EXT_KIND, JUNK_DIRS, OTHER, PHOTO, SETTINGS, VIDEO, is_junk
@@ -53,6 +53,7 @@ class Found:
     size: int
     status: str
     where: str = ""                 # the archive it's in, or could go to
+    taken: bool = True              # False: the collection you chose for it doesn't keep its type
 
 
 @dataclass
@@ -66,6 +67,8 @@ class Report:
     bins: list = field(default_factory=list)
     closed: list = field(default_factory=list)      # containers that couldn't be looked inside
     problems: list = field(default_factory=list)
+    shares: list = field(default_factory=list)      # (folder, the archive you chose for it), when you did
+    left: list = field(default_factory=list)        # folders you chose to leave out
     stopped: bool = False
     path: Path | None = None                        # where the report was written
 
@@ -76,7 +79,7 @@ class Report:
     def all_kept(self) -> bool:
         """Nothing at all is in doubt."""
         return bool(self.files) and not (self.stopped or self.of(NEW, AGAIN, LOST, RETAG) or self.covers or self.projects
-                                         or self.systems or self.bins or self.closed or self.problems)
+                                         or self.systems or self.bins or self.closed or self.problems or self.left)
 
     def text(self) -> str:
         new, again = self.of(NEW), self.of(AGAIN)
@@ -89,6 +92,8 @@ class Report:
         if self.of(LOST):
             parts.append(f"{len(self.of(LOST)):,} whose file is missing from the archive")
         out = f"Looked at {len(self.files):,} files: " + ", ".join(parts) + "."
+        if odd := sum(not f.taken for f in new):
+            out += f" {odd:,} of the new ones aren't of a type that the collection chosen for them keeps."
         if self.of(RETAG):
             out += f" {len(self.of(RETAG)):,} of those already in are tagged here in a way your archive's copy isn't."
         if self.all_kept:
@@ -101,7 +106,8 @@ class Report:
         return [f"{len(x):,} {what}" for x, what in (
             (self.covers, "album covers"), (self.closed, "zips or the like that couldn't be opened"),
             (self.projects, "software projects"), (self.systems, "folders of installed programs"),
-            (self.bins, "recycle bins"), (self.problems, "things that couldn't be read")) if x]
+            (self.bins, "recycle bins"), (self.problems, "things that couldn't be read"),
+            (self.left, "folders you left out")) if x]
 
 
 def _open(root: Path, work: Path) -> Engine:
@@ -137,6 +143,12 @@ class _Archives:
     def close(self) -> None:
         for e in self.engines:
             e.a.close()
+
+    def only(self, root: Path) -> "_Archives":
+        """The same, with just the one archive."""
+        out = object.__new__(_Archives)
+        out.engines, out.filled = [e for e in self.engines if e.a.root.resolve() == root], self.filled
+        return out
 
     def takes(self, kind: str) -> list[Engine]:
         return [e for e in self.engines if e.a.kind == kind and id(e) in self.filled]
@@ -238,7 +250,7 @@ def _walk(roots: list[Path], archives: list[Path], r: Report, progress, cancel) 
                 r.stopped = True
                 return out
             d = Path(dirpath)
-            if projects.is_project(d):
+            if projects.is_project(d) and not any(d in a.parents for a in archives):
                 r.projects.append(str(d))
                 dirnames[:] = []
                 continue
@@ -263,10 +275,14 @@ def _walk(roots: list[Path], archives: list[Path], r: Report, progress, cancel) 
     return out
 
 
-def look(paths: list[Path], archives: list[Path], progress=None, cancel=None, report_to: Path | None = None) -> Report:
-    """Compare everything under these folders with these archives, and write a report."""
-    given = [Path(p).expanduser().resolve() for p in paths]
-    given = [p for n, p in enumerate(given) if p not in given[:n] and not any(q in p.parents for q in given)]
+def look(paths: list[Path], archives: list[Path], progress=None, cancel=None, report_to: Path | None = None,
+         choices: dict | None = None) -> Report:
+    """Compare everything under these folders with these archives, and write a report. choices (see share.py):
+    compare each folder only with the archive chosen for it."""
+    given = share.given(paths)
+    parts = share.shares(choices) if choices else []
+    if choices:
+        archives = [s.archive for s in parts if s.archive]
     roots = [Path(a).expanduser().resolve() for a in archives]
     for p in given:
         for a in roots:
@@ -278,20 +294,32 @@ def look(paths: list[Path], archives: list[Path], progress=None, cancel=None, re
     with tempfile.TemporaryDirectory(prefix="vintage-memories-") as work:
         known = _Archives(roots, Path(work), r)
         try:
-            _compare(_walk(given, roots, r, progress, cancel), known, r, Path(work), progress, cancel)
+            if not choices:
+                _compare(_walk(given, roots, r, progress, cancel), known, r, Path(work), progress, cancel)
+            for s in parts:
+                if not s.archive:
+                    r.left += [str(p) for p in s.roots]
+                    continue
+                r.shares += [(str(p), s.archive.name) for p in s.roots]
+                files = _walk(s.roots, [*roots, *s.leave], r, progress, cancel)
+                _compare(files, known.only(s.archive), r, Path(work), progress, cancel, s.archive)
         finally:
             known.close()
     r.path = _write(r, given, report_to)
     return r
 
 
-def _compare(files: list[Path], known: _Archives, r: Report, work: Path, progress, cancel) -> None:
+def _compare(files: list[Path], known: _Archives, r: Report, work: Path, progress, cancel, to: Path | None = None) -> None:
     first: set[str] = set()                     # the new things met so far
+    kind = read_type(to) if to else ""
 
     def note(sha: str, name: str, n: int, ext: str, got) -> None:
         if got is None:
             got = (AGAIN if sha in first else NEW, _goes_to(ext, name))
             first.add(sha)
+            if to:
+                ok = share.takes(kind, ext)
+                got = (got[0], to.name if ok else f"nothing: {to.name} doesn't keep this type", ok)
         r.files.append(Found(name, n, *got))
 
     unsure = []
@@ -411,16 +439,19 @@ def report(r: Report, paths: list[Path]) -> str:
     if not r.archives:
         out.append("  no archives, so everything counts as new")
 
+    if r.shares:
+        out += ["", "Each folder only with the one you chose for it:"] + [f"  {p}  →  {name}" for p, name in r.shares]
+
     new = r.of(NEW)
     if new:
         out += ["", "", "NEW, BY TYPE", "", f"  {'Type':24}{'Files':>10}{'Size':>12}   Could go in", ""]
         types: dict[str, list] = {}
         for f in new:
-            t = types.setdefault(type_of(f.path), [0, 0, f.where])
+            t = types.setdefault((type_of(f.path), f.where), [0, 0])
             t[0] += 1
             t[1] += f.size
         out += [f"  {k:24}{n:>10,}{size(b):>12}   {w or 'nothing: not a type any archive knows'}"
-                for k, (n, b, w) in sorted(types.items(), key=lambda kv: (-kv[1][0], kv[0]))]
+                for (k, w), (n, b) in sorted(types.items(), key=lambda kv: (-kv[1][0], kv[0]))]
     for title, about, files in (
             ("NEW", "In none of your archives. Only the first copy of each is listed.", new),
             ("TAGGED HERE", "The same music is in your archive, but adding these would keep these copies, for their tags.", r.of(RETAG)),
@@ -435,7 +466,8 @@ def report(r: Report, paths: list[Path]) -> str:
             ("ALBUM COVERS", "Pictures beside music. They go into the album with the music, and aren't compared.", r.covers),
             ("SOFTWARE PROJECTS", "Kept whole by a family archive, so their files weren't compared.", r.projects),
             ("INSTALLED SYSTEMS AND PROGRAMS", "Not looked in.", r.systems),
-            ("RECYCLE BINS", "Not looked in.", r.bins)):
+            ("RECYCLE BINS", "Not looked in.", r.bins),
+            ("LEFT OUT", "You chose to leave these folders out, so they weren't looked in.", r.left)):
         if lines:
             out += ["", "", f"{title} ({len(lines):,})", "", about, ""] + [f"  {x}" for x in lines]
     if r.clutter:

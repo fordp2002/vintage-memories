@@ -321,8 +321,8 @@ class Engine:
     def expand(self, paths: list[Path]) -> list[Path]:
         return [f for f, _root in self.expand_with_roots(paths)]
 
-    def expand_with_roots(self, paths: list[Path]) -> list[tuple[Path, Path]]:
-        """Every file to add, with the folder (or file) you offered that it came from."""
+    def expand_with_roots(self, paths: list[Path], leave: set[Path] = frozenset()) -> list[tuple[Path, Path]]:
+        """Every file to add, with the folder (or file) you offered that it came from. leave: folders to leave out."""
         out = []
         for p in map(Path, paths):
             p = p.expanduser()
@@ -334,12 +334,14 @@ class Engine:
             elif p.is_dir():
                 for dirpath, dirnames, filenames in os.walk(p):
                     d = Path(dirpath)
-                    if self.a.kind == "family" and self.settings.get("projects", True) and projects.is_project(d):
+                    if self.a.kind == "family" and self.settings.get("projects", True) and projects.is_project(d) \
+                            and not any(d in x.parents for x in leave):
                         out.append((d, p))              # a software project: one clean snapshot, not its build
                         dirnames[:] = []
                         continue
                     dirnames[:] = sorted(n for n in dirnames if n.lower() not in JUNK_DIRS
-                                         and not (d / n).is_symlink() and (d / n).resolve() != self.a.root)
+                                         and not (d / n).is_symlink() and (d / n).resolve() != self.a.root
+                                         and d / n not in leave)
                     for fn in sorted(filenames):
                         f = d / fn
                         if f.is_file() and not f.is_symlink() and \
@@ -348,7 +350,9 @@ class Engine:
         return out
 
     def import_paths(self, paths: list[Path], event_id: int | None = None, kind: str | None = None,
-                     progress: ProgressFn | None = None, cancel: CancelFn | None = None) -> Summary:
+                     progress: ProgressFn | None = None, cancel: CancelFn | None = None,
+                     leave: set[Path] = frozenset()) -> Summary:
+        """Add these, and everything in them, but not the folders to leave (see share.py)."""
         s = Summary()
         if self.a.kind == "midi":
             formats.miditagger()                # say so now if it's missing, not once for each file
@@ -357,15 +361,15 @@ class Engine:
         if self.a.kind == "family":
             s.facebook = [str(p) for p in paths if is_download(Path(p))]
             paths = [p for p in paths if str(p) not in s.facebook]
-        files = self.expand_with_roots(paths)
-        leave = self._raw_pairs_left_out(files)
+        files = self.expand_with_roots(paths, leave)
+        unwanted = self._raw_pairs_left_out(files)
         for i, (f, root) in enumerate(files):
             if cancel and cancel():
                 self.log("Stopped.")
                 break
             if progress:
                 progress(i, len(files), f.name)
-            if f in leave:
+            if f in unwanted:
                 s.raw_pairs_left += 1
                 continue
             self._offered = str(root.resolve())

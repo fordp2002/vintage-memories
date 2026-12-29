@@ -6,6 +6,9 @@
  * Adding folders and files: everything in a folder is added, its folders too.
  * Optionally all into one event. The adding is followed in job.js.
  *
+ * Different folders can go to different collections (share.js), and are then compared
+ * only with the one chosen for them.
+ *
  * Or just look: a report of what's there that none of your archives has yet
  * (compare.py), before or after adding a drive.
  *
@@ -92,11 +95,13 @@ VM.add = (function ()
 		const add = el("button", { type: "button", class: "btn primary", text: "Add" });
 		let where;
 		let typed = null;
+		let ready = false;
 		if (desktop)
 		{
 			const shown = list(function ()
 			{
 				add.disabled = !chosen.length;
+				pathsChanged();
 			});
 			where =
 			[
@@ -126,6 +131,7 @@ VM.add = (function ()
 		{
 			typed = el("textarea", { rows: "4", spellcheck: "false", class: "mono", placeholder: "/home/me/Pictures/Holidays" });
 			typed.value = chosen.join("\n");
+			typed.addEventListener("change", pathsChanged);
 			where = [VM.ui.field("Folders or files to add, one on each line", typed)];
 		}
 
@@ -147,7 +153,32 @@ VM.add = (function ()
 			}
 		});
 
-		add.addEventListener("click", function ()
+		// Which collection each folder goes to: when you ask, or when folders of these names were shared out before.
+		const splitBox = el("div");
+		const splitButton = el("button", { type: "button", class: "btn", id: "add-split", onclick: function ()
+		{
+			readTyped();
+			if (!splitting && !anyChosen())
+			{
+				return;
+			}
+			splitting = !splitting;
+			askedFor = chosen.join("\n");
+			if (splitting)
+			{
+				ask();
+				return;
+			}
+			split = asking = null;       // and they stay away, whatever was chosen last time
+			splitBox.replaceChildren();
+			chose();
+		} });
+		let splitting = false;       // the folders are on show
+		let split = null;            // what they show, once it's known
+		let asking = null;           // while it's being found out: a promise, true if folders came on show unasked
+		let askedFor = "";           // the paths that was for
+
+		function readTyped()
 		{
 			if (typed)
 			{
@@ -156,13 +187,108 @@ VM.add = (function ()
 				{
 					return s.trim();
 				}));
-				if (!chosen.length)
-				{
-					typed.classList.add("bad");
-					typed.focus();
-					return;
-				}
 			}
+		}
+
+		function anyChosen()
+		{
+			if (typed && !chosen.length)
+			{
+				typed.classList.add("bad");
+				typed.focus();
+			}
+			return chosen.length > 0;
+		}
+
+		function ask()
+		{
+			const wanted = splitting;
+			split = null;
+			asking = null;
+			splitBox.replaceChildren(wanted ? el("p", { class: "hint", text: "Looking…" }) : "");
+			chose();
+			if (!chosen.length)
+			{
+				splitting = false;
+				splitBox.replaceChildren();
+				chose();
+				return;
+			}
+			const mine = VM.api.post("folders", { paths: chosen.slice() }).then(function (found)
+			{
+				if (asking !== mine)
+				{
+					return false;            // the paths have changed since
+				}
+				asking = null;
+				if (wanted || found.offered.length)
+				{
+					splitting = true;
+					split = VM.share.tree(found);
+					splitBox.replaceChildren(split.node);
+					chose();
+				}
+				return !wanted && splitting;
+			}, function (e)
+			{
+				if (asking === mine)
+				{
+					asking = null;
+					splitting = false;
+					splitBox.replaceChildren();
+					chose();
+					if (wanted)
+					{
+						VM.ui.toast(e.message, true);
+					}
+				}
+				return false;                // if they aren't there, adding says so
+			});
+			asking = mine;
+		}
+
+		function pathsChanged()
+		{
+			if (!ready)
+			{
+				return;
+			}
+			readTyped();
+			if (chosen.join("\n") !== askedFor)
+			{
+				askedFor = chosen.join("\n");
+				ask();
+			}
+		}
+
+		add.addEventListener("click", function ()
+		{
+			pathsChanged();
+			if (!anyChosen())
+			{
+				return;
+			}
+			if (asking && (adding.checked || looking.checked))
+			{
+				const wanted = splitting;
+				asking.then(function (appeared)
+				{
+					if (!appeared && !wanted && dlg().open)
+					{
+						go();
+					}
+					else
+					{
+						splitBox.scrollIntoView({ block: "nearest" });          // there are folders to look at first
+					}
+				});
+				return;
+			}
+			go();
+		});
+
+		function go()
+		{
 			if (!adding.checked)
 			{
 				instead();
@@ -174,7 +300,11 @@ VM.add = (function ()
 				body.raw_pairs = pairs.value;
 				(VM.app.archive() || {}).raw_pairs = pairs.value;
 			}
-			if (pick.value === NEW)
+			if (split)
+			{
+				Object.assign(body, split.value());
+			}
+			else if (pick.value === NEW)
 			{
 				if (!name.value.trim())
 				{
@@ -205,7 +335,7 @@ VM.add = (function ()
 				add.disabled = false;
 				VM.ui.toast(e.message, true);
 			});
-		});
+		}
 
 		// a photo stored both as the camera's RAW file and as a JPEG: what to keep (remembered)
 		const pairs = el("select", { id: "add-raw" },
@@ -229,15 +359,18 @@ VM.add = (function ()
 		const pairsField = lib.family ? VM.ui.field("Photos stored both as RAW and JPEG", pairs) : null;
 		function chose()
 		{
+			splitButton.hidden = splitBox.hidden = !adding.checked && !looking.checked;
+			splitButton.textContent = splitting ? "All to one archive after all" : "Different folders to different collections…";
 			fewField.hidden = !test.checked;
-			[pickField, pairsField].forEach(function (f)
+			if (pairsField)
 			{
-				if (f)
-				{
-					f.hidden = !adding.checked;
-				}
-			});
-			nameField.hidden = !adding.checked || pick.value !== NEW;
+				pairsField.hidden = !adding.checked;
+			}
+			if (pickField)
+			{
+				pickField.hidden = !adding.checked || splitting;         // an event is in one archive
+			}
+			nameField.hidden = !adding.checked || splitting || pick.value !== NEW;
 			add.textContent = test.checked ? "Copy a sample" : looking.checked ? "Look" : tags.checked ? "Check" : "Add";
 		}
 		[adding, looking, tags, test].forEach(function (b)
@@ -262,6 +395,10 @@ VM.add = (function ()
 			{
 				body.few = Number(few.value);
 			}
+			if (what === "compare" && split)
+			{
+				Object.assign(body, split.value());
+			}
 			add.disabled = true;
 			VM.api.post(what, body).then(function ()
 			{
@@ -279,10 +416,12 @@ VM.add = (function ()
 			el("p", { text: "Choose folders, and everything in them is added, the folders inside them too. Or choose files." }),
 			el("p", { class: "hint", text: "Your own files aren\u2019t changed or moved: the archive keeps its own copies. Things already in the archive, and things you\u2019ve discarded, aren\u2019t added again." }),
 			...where,
+			el("div", { class: "row" }, [splitButton]),
+			splitBox,
 			el("div", { class: "choices" },
 			[
-				choice(adding, "Add them", "What\u2019s new is copied into this archive."),
-				choice(looking, "Just look: what\u2019s there that I don\u2019t have yet?", "Compares everything with all the archives you\u2019ve opened lately, and writes a report (in Vintage Memories reports, in your home folder). Nothing is added. A big drive can take an hour or more."),
+				choice(adding, "Add them", "What\u2019s new is copied into this archive, or into the ones you chose for different folders."),
+				choice(looking, "Just look: what\u2019s there that I don\u2019t have yet?", "Compares everything with all the archives you\u2019ve opened lately, or each folder with just the one you chose for it, and writes a report (in Vintage Memories reports, in your home folder). Nothing is added. A big drive can take an hour or more."),
 				lib.music ? choice(tags, "Check the tags: is the music tagged, and named by its tags?", "Compares each file\u2019s name with what your MusicBrainz Picard settings make of its tags, and writes a report (in Vintage Memories reports, in your home folder). Nothing is added or changed.") : null,
 				choice(test, "Just a test: copy a few of each type of file", "They go in a small folder of their own (in Vintage Memories tests, in your home folder), with a report of everything there. Nothing is added to this archive.")
 			]),
@@ -297,6 +436,9 @@ VM.add = (function ()
 			} })]) : null,
 			el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Cancel", onclick: close }), add])
 		]);
+		chose();
+		ready = true;
+		pathsChanged();              // what was chosen last time the window was open may be there still
 		(typed || add).focus();
 	}
 

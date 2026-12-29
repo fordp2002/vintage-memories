@@ -485,6 +485,43 @@ def test_checking_tags(page, tmp_path, monkeypatch):
     assert len(list((tmp_path / "home" / "Vintage Memories reports").glob("*music tags*.txt"))) == 2
 
 
+def test_folders_to_different_collections(page, tmp_path, monkeypatch):
+    from test_collections import midi
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    drive = tmp_path / "Old Drive"
+    for f, data in (("Photos/note.txt", b"a note"), ("Tunes/Alex/a.mid", midi(True, "Choir")), ("Tunes/b.txt", b"b"), ("Junk/c.txt", b"c")):
+        (drive / f).parent.mkdir(parents=True, exist_ok=True)
+        (drive / f).write_bytes(data)
+    d = str(drive)
+    page.post("folders", 400)
+    found = page.post("folders", paths=[d])
+    assert found["folders"] == [{"path": d, "name": "Old Drive", "file": False}] and found["here"] == str(page.root) and not found["offered"]
+    assert [f["name"] for f in page.post("folders/in", path=d)["folders"]] == ["Junk", "Photos", "Tunes"]
+    page.post("folders/in", 400, path=d + "/gone")
+    # a collection made for it, while the family archive stays open
+    for bad in ({"name": ""}, {"name": "a/b"}, {"type": "stamps"}, {"folder": str(tmp_path / "gone")}, {"folder": str(page.root)}, {"name": "Old Drive"}):
+        page.post("archive/new", 400, **{"name": "Alex's MIDI", "type": "midi", "folder": str(tmp_path), **bad})
+    hers = page.post("archive/new", name="Alex's MIDI", type="midi", folder=str(tmp_path))
+    assert hers["type_name"] == "MIDI files" and page.get("library")["family"]
+    here = str(page.root)
+    split = [{"path": d, "to": here}, {"path": d + "/Tunes/Alex", "to": hers["path"]}, {"path": d + "/Junk", "to": ""}]
+    for bad in ([], "x", split[1:], split + [{"path": str(tmp_path), "to": here}], split + [{"path": d, "to": str(tmp_path)}], [{"path": d, "to": ""}]):
+        page.post("add", 400, paths=[d], split=bad)
+    page.post("add", 400, paths=[d], split=split, new_event="All of it")
+    before = page.get("library")["total"]
+    page.post("add", paths=[d], split=split)
+    job = _job_done(page)
+    assert job["state"] == "done" and job["result"]["text"] == "3 added in all." and job["result"]["added"] == 2, job
+    assert any(n.startswith("Alex's MIDI: 1 added") for n in job["result"]["notes"]) and "Left out: Junk." in job["result"]["notes"]
+    assert page.get("library")["total"] == before + 2
+    assert len(list((tmp_path / "Alex's MIDI" / "Needs Tagging").rglob("*.mid"))) == 1
+    assert {o["path"]: o["to"] for o in page.post("folders", paths=[d])["offered"]}[d + "/Tunes/Alex"] == hers["path"]
+    page.post("compare", paths=[d], split=split[:2])
+    assert "1 new" in _job_done(page)["result"]["text"]                        # what was left out before
+    page.post("archive/open", path=hers["path"])
+    assert page.get("library")["total"] == 1
+
+
 def test_no_changes_while_adding(page):
     s = page.server.session
     s.job = {"what": "facebook", "state": "working", "done": 1, "total": 9, "text": "", "stop": False, "result": None}

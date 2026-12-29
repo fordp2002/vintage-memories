@@ -275,13 +275,28 @@ python3 -m vintage_memories compare "/media/me/Old Drive" --with ~/Music\ Collec
 
 - **Only read.** Neither the drive nor your archives are changed. The report goes in
   `~/Vintage Memories reports`.
-- **Compared with every archive and collection you've opened lately** (the report lists them), and by what's
+- **Compared with every archive and collection you've opened lately** (the report lists them), or with the one
+  you chose for each folder (see [below](#different-folders-to-different-collections)), and by what's
   in the files: a renamed copy, or the same music with other tags, counts as kept. Zips are looked inside.
 - **The archive's own file must be there too.** If it's gone, the drive's copy is reported as missing from
   the archive.
 - It says **everything is in your archives** only when nothing is in doubt. New files, tags your archive's
   copy doesn't have, zips that can't be opened, folders not looked in and files that can't be read are listed.
 - Every byte is read, so a big drive can take an hour or more.
+
+### Different folders to different collections
+
+A drive can hold several people's things, or photos, music and MIDI together. In the new window, choose **Add
+Files…**, pick the drive, then **Different folders to different collections…**. Each folder is listed with where
+it goes: one of the archives you've opened lately, **Leave it out**, or **A new collection…**, made there and then.
+Open a folder to choose something else for one inside it. Otherwise it goes with the folder it's in.
+
+- **Add them** puts each folder in the archive chosen for it. An album that two people have is kept in both.
+- **Just look** compares each folder only with the archive chosen for it, so an album someone else in the family has isn't
+  taken as kept because you have it too. It also counts files that a collection wouldn't keep (documents in a
+  folder meant for a music collection, say).
+- **Your choices are remembered** by the folders' names, and offered when the next drive has the same folders.
+  Please check them before adding. Nothing is guessed for a name you haven't chosen for before.
 
 ### Is the music tagged, and named by its tags?
 
