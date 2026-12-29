@@ -15,22 +15,23 @@ needs the program to look at it.
 
 > [!WARNING]
 > **Vintage Memories MAY not work the way you would like.** It is young, it was written by an AI
-> (Claude) working with one person, and it has not yet been used on a real collection. Try it on
+> (Claude) working with one person, and it has met only a little real data so far. Try it on
 > **copies** of your files first, and keep your own backups.
 
 What that means in practice:
 
 - **Your own files are never changed or deleted.** Vintage Memories copies what you offer into its
   archive folder and works on the copies there.
-- **Every test so far used files made for testing,** not real ones. 127 automatic tests pass, but
-  real collections always hold surprises.
-- **Some parts have never been run at all**, because the tools or services weren't available where
-  it was written:
-  - the window itself (it was checked with a stand-in, never on a real screen);
+- **The automatic tests use files made for testing,** not real ones, and real collections always hold
+  surprises.
+- **A few parts have been tried on real files:** a trial import of a real Facebook download, and
+  showing real Panasonic TZ60 raw (RW2) photos. The [new window](#the-new-window-being-built) is in
+  use on a real screen, and still being built.
+- **Other parts haven't been tried with the real thing yet:**
   - looking things up online (MusicBrainz, AcoustID, Cover Art Archive, OpenStreetMap);
   - Outlook `.pst` mailboxes, 7-Zip, and writing music tags with Mutagen (the ffmpeg route is tested);
-  - real Kodak FlashPix files, real Panasonic TZ60 photos and raw files, real Hi8 tape captures, a
-    real `Picard.ini`, and real No-Intro, Redump, TOSEC or HVSC lists.
+  - real Kodak FlashPix files, correcting the dates of real Panasonic TZ60 photos, real Hi8 tape
+    captures, a real `Picard.ini`, and real No-Intro, Redump, TOSEC or HVSC lists.
 
 **You are free to fork it, fix it, improve it, and offer pull requests.** That's the point of putting
 it here under the GPL:
@@ -157,6 +158,11 @@ cd vintage-memories
 python3 -m vintage_memories
 ```
 
+This opens the old window. It gets no more work, but some jobs can still only be done there. For
+everyday use, set up [the new window](#the-new-window-being-built) as well. Where this README mentions
+menus (such as **Archive ▸ Settings**), right-clicking or double-clicking, it means the old window,
+unless it says otherwise.
+
 What the extra packages do:
 
 - **ffmpeg** converts old videos and sound recordings.
@@ -168,18 +174,25 @@ Optional extras:
 
 - `sudo apt install libheif-examples` converts iPhone (HEIC) photos.
 - `sudo apt install pst-utils` reads Outlook .pst mailboxes.
-- `pip install --user --break-system-packages tkinterdnd2` lets you drag and drop files onto the window.
+- `pip install --user --break-system-packages tkinterdnd2` lets you drag and drop files onto the old window.
+
+- `pip install --user --break-system-packages "miditagger @ git+https://github.com/fordp2002/miditagger"` is
+  needed for MIDI collections: it checks and repairs MIDI files and reads their tags.
 
 The archive is kept in a folder called **Family Archive** in your home folder.
-You can choose a different place from **Archive ▸ Choose Archive Folder**.
+To use another, choose **Archive ▸ New Archive** or **Archive ▸ Open Another Archive**.
 
 ### The new window (being built)
 
-A new window is on its way to replace this one, in the style of VintageMatrix. So far it can look
+A new window is replacing the old one, in the style of VintageMatrix. So far it can look
 through an archive, search it, show things large, make events (including the suggested ones), and
 change titles, dates, captions, events and tags, for one thing or many, discard things and allow them
-again, and add folders, files and Facebook downloads. **Comparing duplicates, Settings, email and
-scanned letters are still in the old window.** Use one window at a time.
+again, and add folders, files and Facebook downloads. Use one window at a time.
+
+**Still only in the old window:** comparing duplicates, the review at the end of adding, Settings, email,
+scanned letters, versions of a piece of work, choices about originals and video, sections to send or
+receive, and everything particular to music and other collections. Some of these can also be done
+[from the command line](#from-the-command-line).
 
 - **Add Files…** adds folders (everything in them, the folders inside them too) and files. Choose
   as many as you like with **Add a folder…** and **Add files…**; in a web browser, which can't be told
@@ -205,7 +218,7 @@ scanned letters are still in the old window.** Use one window at a time.
 ```bash
 sudo apt install python3-pyqt6.qtwebengine python3-pyqt6.qtwebchannel
 python3 -m venv --clear --system-site-packages .venv
-.venv/bin/pip install -e '.[window]'
+.venv/bin/pip install -e '.[window,midi]'
 .venv/bin/python -m vintage_memories app
 ```
 
@@ -249,6 +262,49 @@ another event (or none) on the right.
 | **Add Scanned Letter** | One or more scanned pages, combined into a single letter with a title and date |
 
 Vintage Memories copies everything, so your own files are never moved or changed.
+
+### What's on a drive that you don't have yet?
+
+Old drives mostly hold copies of each other. Before adding one, or before letting one go, look at what's on
+it that isn't kept yet. In the new window, choose **Add Files…**, pick the drive and choose **Just look**. Or:
+
+```bash
+python3 -m vintage_memories compare "/media/me/Old Drive"                       # with all your archives
+python3 -m vintage_memories compare "/media/me/Old Drive" --with ~/Music\ Collection
+```
+
+- **Only read.** Neither the drive nor your archives are changed. The report goes in
+  `~/Vintage Memories reports`.
+- **Compared with every archive and collection you've opened lately** (the report lists them), and by what's
+  in the files: a renamed copy, or the same music with other tags, counts as kept. Zips are looked inside.
+- **The archive's own file must be there too.** If it's gone, the drive's copy is reported as missing from
+  the archive.
+- It says **everything is in your archives** only when nothing is in doubt. New files, tags your archive's
+  copy doesn't have, zips that can't be opened, folders not looked in and files that can't be read are listed.
+- Every byte is read, so a big drive can take an hour or more.
+
+### Try it on a sample first
+
+Before adding a whole drive, take a **test sample** of it: a few of each type of file, copied to a small
+folder, with a report of everything on the drive. In the new window, choose **Add Files…**, pick the
+drive or folder and choose **Just a test**. Or:
+
+```bash
+python3 -m vintage_memories sample "/media/me/Old Drive"              # 5 of each type
+python3 -m vintage_memories sample "/media/me/Old Drive" --few 10 --to ~/old-drive-sample
+```
+
+- **The drive is only read.** The sample goes in `~/Vintage Memories tests/<name> sample`, unless you say
+  where with `--to`.
+- **`Files`** holds the copies, in folders like the drive's own. It isn't an archive, so you can add it to a
+  new, empty archive of any kind to see what happens, throw that archive away, and try again.
+- **`Sample report.txt`** lists every type of file with how many there are and their size, which kinds of
+  collection could take them, the biggest folders, and anything that couldn't be read.
+- The few come from as many different folders as possible, and are the same each time. What belongs with one
+  comes too: a `.cue` with its `.bin`, a RAW photo with its JPEG, the cover beside a track.
+- **Not copied:** files over 200 MB (`--max-mb`), and anything past 4 GB in all (`--max-gb`).
+- **Not looked in:** Windows, Program Files and the like at the top of a drive, software projects, and what's
+  inside zips. The report lists the systems and projects it passed over.
 
 ### Email
 
@@ -624,6 +680,37 @@ Sent**. The same rules apply as for anything else:
 - what tags mean is combined: their "died 2009" and your "my grandmother" both end up on Margaret Smith
 - the same event isn't created twice, even when it's received more than once
 
+## Your tags decide: music and MIDI collections
+
+Vintage Memories doesn't tag your music or MIDI files. You do, with the program you like, and it uses your
+tags to **put each file in its place and keep only one of each**.
+
+| | Tagged means it has | Filed as |
+|---|---|---|
+| **Music** | title, artist and MusicBrainz ids, as [MusicBrainz Picard](https://picard.musicbrainz.org/) writes them | by your Picard naming script, or `Music/Artist/Album (Year)/01 Title` |
+| **MIDI** | title, and an artist or album, as [miditagger](https://github.com/fordp2002/miditagger) writes them (RIFF INFO) | `MIDI/Artist/Album/Title` |
+
+- **Anything else waits in `Needs Tagging`**, in a folder named after the one it came from, under its own name.
+  The names of a MIDI file's tracks ("Bass", "Soft Karaoke") aren't tags.
+- **To tag what's waiting,** open `Needs Tagging` in Picard or miditagger and save. Then choose **I've tagged
+  some** in the new window (under **Needs tagging**), or run `python3 -m vintage_memories tagged`. Each file is
+  filed by its new tags. It's found by its music, so it doesn't matter if your program renamed it within
+  `Needs Tagging`. You can also tag your own copies and add them again.
+- **Of two copies of the same music, the tagged one is kept,** whichever came first. If both are tagged, but
+  differently, the one tagged last is kept (for music, only if it's the same album).
+- **Your tags aren't changed.** Files are kept exactly as you tagged them, unless you switch on writing details
+  into music files in Settings.
+
+**MIDI files are checked too,** by miditagger, which Vintage Memories uses as a library:
+
+- **Damaged files it can repair are repaired:** junk after the last track is removed, and a track cut short is
+  ended properly. Only the archive's copy is changed. Your original is kept in `Originals`.
+- **Damaged files it can't repair** wait in `Needs Repair`, each with what's wrong with it. If you mend one
+  there, **I've tagged some** files it.
+- **Files that aren't MIDI at all,** whatever their names say, are left out and listed at the end of adding.
+
+Things in Needs Tagging can still be confirmed as commercial, or moved to the family archive, as below.
+
 ## Nothing is assumed to be commercial
 
 Something being a music file, a MIDI file or a game doesn't make it a commercial one. A CD you
@@ -632,7 +719,7 @@ are personal, and belong in the family archive. Vintage Memories can't tell thes
 the files, so **it never assumes**. Until something confirms that a file is a commercial or published
 thing, it's held:
 
-- in **To Decide**, in a folder named after the one it came from, under its own name;
+- in **To Decide** (for music and MIDI, **Needs Tagging**), in a folder named after the one it came from, under its own name;
 - untouched: its tags are never rewritten;
 - off the collection pages;
 - listed under **To Decide: Not Known to Be Commercial** on the left.
@@ -885,12 +972,12 @@ A mix tape on cassette has no list of its songs. Working one out from a digitise
 
 ## Music collections
 
-A music collection never converts anything, and **the music itself is never changed**. Corrected details
-(titles, artists, album, track numbers, year, genre, label, MusicBrainz ids) are written into the files'
+A music collection never converts anything, and **the music itself is never changed**. Files are kept with
+the tags you gave them. If you switch on writing details in **Archive ▸ Settings** (it's off at first), corrected
+details (titles, artists, album, track numbers, year, genre, label, MusicBrainz ids) are written into the files'
 own tags, so every music player sees them too. Each file is checked after its tags are written, and if
 the sound would differ in any way the file is left exactly as it was. Files not yet known to be
-commercial are never retagged (see above). You can switch tag writing off in
-**Archive ▸ Settings**. Tracks are named and filed like this:
+commercial are never retagged (see above). Tracks are named and filed like this:
 
 ```
 Music/
@@ -903,7 +990,7 @@ Music/
       .event.json              ← the album: artist, year, label, genres, MusicBrainz id
     Loose tracks/              ← tracks by the artist that aren't on a known album
 Unsorted/                      ← tracks with no artist known yet, by the folder they came from
-To Decide/                     ← anything not yet known to be commercial, as it came
+Needs Tagging/                 ← anything you haven't tagged yet, as it came
   Some CD folder/
     01 Track.mp3
 ```
@@ -926,6 +1013,11 @@ To Decide/                     ← anything not yet known to be commercial, as i
   ignores the tags and looks only at the sound. The same song in a *different* encoding (say a FLAC
   and an MP3) goes into **Possible Duplicates**, with the better quality marked: lossless first,
   then the higher bit rate.
+- **The exception: the same recording on another album is kept on both**, so that neither has a gap. So is one
+  on another release of the album, on another disc, or twice on one disc, and two releases with the same name
+  are two albums. Each is a file of its own, with its own tags, so it plays in anything. That goes for files
+  tagged with their album and MusicBrainz ids; an untagged copy of a recording you have is just a duplicate.
+  Discarding one album's track leaves the other's alone.
 - **Albums ▸ Write Details into the Music Files** brings every file's tags into line with what the
   archive knows. **Check Archive Health** tells you about files retagged by another program, which is
   fine, as long as the music itself is unchanged, and still reports any real damage.
@@ -938,17 +1030,17 @@ can switch looking things up online off.
 
 ### Your MusicBrainz Picard preferences
 
-If you tag music with MusicBrainz Picard, Vintage Memories follows the preferences you already have
-there rather than its own. Use **Tagging ▸ Use My MusicBrainz Picard Settings** (it finds
-`~/.config/MusicBrainz/Picard.ini`), or **Use Picard Settings from a File** for another copy.
-Vintage Memories takes:
+If you tag music with MusicBrainz Picard, a music collection is filed the way Picard would file it, with
+nothing to set up: it reads `~/.config/MusicBrainz/Picard.ini`. Change the naming script in Picard, and
+the collection is moved to match when you next add or file something. **Tagging ▸ Use Picard Settings from
+a File** takes another copy of the settings instead. Vintage Memories takes:
 
 - **your selected file naming script**, which decides the folders and file names. It's run by
   Vintage Memories itself, using Picard's scripting language (`%albumartist%`, `$if2(...)`,
   `$num(...)` and the other commonly used functions). If a script uses a function Vintage Memories
   doesn't know, you're told which;
-- Picard's file name options: Windows-compatible names, plain ASCII names, spaces replaced by
-  underscores, and what replaces a `/` inside a tag;
+- Picard's file name options: Windows-compatible names (and what replaces each character Windows can't have),
+  plain ASCII names, spaces replaced by underscores, and what replaces a `/` inside a tag;
 - the tag options: ID3v2.3 or v2.4 (and what joins several values in v2.3), whether to write ID3v1,
   clearing existing tags first (keeping the ones you list to preserve), removing APE tags from MP3s
   and ID3 tags from FLACs, the name used for Various Artists, and the genre options (how many genres,
@@ -960,7 +1052,14 @@ with **Tagging ▸ Use a Picard Naming Script**. The preferences are copied into
 top folder (`.archive-tagging.json`), so the collection keeps following them wherever it goes, even
 on a computer without Picard. Everything is moved to match straight away, and tags are written
 the way Picard would write them. The music itself is still never changed. **Go Back to Archive
-Engine's Own Way** undoes it.
+Engine's Own Way** undoes it, and that collection then stops following Picard.
+
+A script with no folders in it (for having Picard rename files but not move them) names the files, and they go in
+`Music/Artist/Album (Year)`.
+
+Picard's switches for renaming and moving files don't matter here: they're about what Picard does to your own
+files. Two albums the script would put in one folder (two called *Santana*, say) get a folder each, the second
+with (2) after its name. Adding `%date%` to the script in Picard tells them apart better.
 
 ## Other collections
 
@@ -1187,12 +1286,14 @@ Noted to come back to:
 - **GPS week rollover in videos** (MP4/MTS) from the same cameras, and checking against real TZ60
   photos and RW2 raw files.
 - **More questions in the review at the end**, as corner cases come up in trial runs.
-- **Looking music up automatically when it's added**, so less of a big collection waits in To Decide.
+- **Looking music up automatically when it's added**, so less of a big collection waits in Needs Tagging.
 
 ## From the command line
 
 ```bash
 python3 -m vintage_memories add ~/Pictures/Scotland --event "Scotland Trip"
+python3 -m vintage_memories compare "/media/me/Old Drive"           # what's on it that you don't have yet
+python3 -m vintage_memories sample "/media/me/Old Drive"            # a few of each type, to test with
 python3 -m vintage_memories email ~/mail/Inbox --search "Auntie Jean"
 python3 -m vintage_memories facebook ~/Downloads/facebook-*.zip --list      # what it holds
 python3 -m vintage_memories facebook ~/Downloads/facebook-*.zip --only photos,text,events
@@ -1211,6 +1312,7 @@ python3 -m vintage_memories --archive ~/SID new --type sid
 python3 -m vintage_memories --archive ~/SID add ~/Downloads/tunes
 python3 -m vintage_memories --archive ~/SID reflist ~/Downloads/HVSC_DOCUMENTS.zip
 python3 -m vintage_memories --archive ~/SID identify
+python3 -m vintage_memories --archive ~/MIDI tagged              # file what you've tagged in Needs Tagging
 python3 -m vintage_memories --archive ~/Music picard             # follow your Picard.ini
 python3 -m vintage_memories --archive ~/Music picard mine.pnsp   # or just a naming script
 ```

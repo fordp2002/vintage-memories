@@ -140,13 +140,23 @@ class Archive:
         total = self.cat.one("SELECT COUNT(*) FROM items WHERE event_id=? AND packed=0", (ev["id"],))[0] if ev else None
         meta = music.picard_metadata(media, details, ev["name"] if ev else None, total, Path(item["name"]).suffix,
                                      self.tagging)
+        if ev and "_multiartist" in self.tagging["naming"]["script"]:
+            # as Picard has it: whether the album's tracks are by different artists, not just this one
+            artists = {_json.loads(r["media"] or "{}").get("artist") for r in
+                       self.cat.q("SELECT media FROM items WHERE event_id=? AND packed=0", (ev["id"],))} - {None, ""}
+            whole = total >= (media.get("tracks") or total + 1)
+            if len(artists) > 1:
+                meta["_multiartist"] = "1"
+            elif whole and not meta.get("compilation"):
+                meta.pop("_multiartist", None)
         t = self.tagging
         try:
             parts, _ = tagscript.render_path(t["naming"]["script"], meta, multi_join="; ",
                                              dir_separator_in_values=t.get("replace_dir_separator") or "_",
                                              windows=bool(t.get("windows_compatibility", True)),
                                              ascii_only=bool(t.get("ascii_filenames")),
-                                             underscores=bool(t.get("replace_spaces_with_underscores")))
+                                             underscores=bool(t.get("replace_spaces_with_underscores")),
+                                             replacements=t.get("win_compat_replacements"))
         except tagscript.ScriptError:
             parts = []
         return parts
@@ -241,11 +251,20 @@ class Archive:
     # ------------------------------------------------ not known to be commercial: held for you to decide
 
     TO_DECIDE = "To Decide"
+    NEEDS_TAGGING = "Needs Tagging"         # in collections of things people tag (see collection.TAGGED)
+
+    NEEDS_REPAIR = "Needs Repair"           # MIDI files damaged in a way that can't be put right for you
+
+    @property
+    def held_in(self) -> str:
+        """The folder for what can't be filed in this collection yet."""
+        from .collection import TAGGED
+        return self.NEEDS_TAGGING if self.kind in TAGGED else self.TO_DECIDE
 
     @staticmethod
     def is_known(item) -> bool:
         """Confirmed as a commercial or published thing (by MusicBrainz, AcoustID, a reference list or you).
-        Nothing is assumed: anything else is held in To Decide."""
+        Nothing is assumed: anything else is held in To Decide, or Needs Tagging."""
         import json as _json
         return bool(_json.loads(item["media"] or "{}").get("known"))
 
@@ -255,21 +274,24 @@ class Archive:
 
     def _held_path(self, item, ext: str) -> Path:
         """Held: in the folder it came from, under its own name, untouched."""
+        import json as _json
+        if _json.loads(item["media"] or "{}").get("damaged"):
+            return self.root / self.NEEDS_REPAIR / self.source_folder(item) / f"{safe_name(Path(item['name']).stem, 100)}{ext}"
         folder = self.album_folder(item["event_id"]) if item["event_id"] and \
-            self.album_folder(item["event_id"]).startswith(self.TO_DECIDE + "/") else \
-            f"{self.TO_DECIDE}/{self.source_folder(item)}"
+            self.album_folder(item["event_id"]).startswith(self.held_in + "/") else \
+            f"{self.held_in}/{self.source_folder(item)}"
         return self.root / folder / f"{safe_name(Path(item['name']).stem, 100)}{ext}"
 
     def album_folder(self, event_id: int) -> str:
         """Music/<Album artist>/<Album> (<Year>), fixed once chosen (until the album's details change).
-        An album none of whose tracks is known to be commercial stays in To Decide/<the folder it came from>."""
+        An album none of whose tracks is known to be commercial stays in To Decide (or Needs Tagging)/<the folder it came from>."""
         import json as _json
         ev = self.cat.event(event_id)
         if ev["folder"]:
             return ev["folder"]
         tracks = self.cat.items("event_id=? AND packed=0", (event_id,))
         if tracks and not any(self.is_known(t) for t in tracks):
-            folder = base = f"{self.TO_DECIDE}/{self.source_folder(tracks[0])}"
+            folder = base = f"{self.held_in}/{self.source_folder(tracks[0])}"
             n = 2
             while self.cat.one("SELECT 1 FROM events WHERE folder=? AND id<>?", (folder, event_id)):
                 folder = f"{base} ({n})"
@@ -288,7 +310,7 @@ class Archive:
             d = _json.loads(ev["details"] or "{}")
             common = [safe_name(d.get("artist") or "Unknown artist", 80),
                       safe_name(ev["name"], 90) + (f" ({d['year']})" if d.get("year") else "")]
-        folder = "Music/" + "/".join(safe_name(c, 120) for c in common)
+        folder = "Music/" + "/".join(common)
         n, base = 2, folder
         while self.cat.one("SELECT 1 FROM events WHERE folder=? AND id!=?", (folder, event_id)):
             folder = f"{base} ({n})"
@@ -365,15 +387,21 @@ class Archive:
             parts = self._naming(item, ev)
             if not parts:
                 return self.root / folder / f"{title}{ext}"
+            if len(parts) == 1:                 # a script that only names files, and leaves folders to you
+                return self.root / folder / f"{parts[0]}{ext}"
             # the album's folder, then any folders of its own the script gives this track (e.g. "CD 2")
-            shared = len(Path(folder).parts) - 1
-            return self.root / folder / Path(*parts[shared:-1], parts[-1] + ext) if len(parts) > shared \
-                else self.root / folder / f"{parts[-1]}{ext}"
+            album = Path(folder).parts[1:]
+            theirs = parts[:-1][:len(album)]
+            if len(theirs) == len(album) and theirs[:-1] == list(album[:-1]) and \
+                    re.fullmatch(re.escape(theirs[-1]) + r"( \(\d+\))?", album[-1]):
+                return self.root / folder / Path(*parts[len(album):-1], parts[-1] + ext)
+            # the script doesn't keep this one with the album's others (it goes by the track's artist, say)
+            return self.root / "Music" / Path(*parts[:-1], parts[-1] + ext)
         if media.get("artist"):
             parts = self._naming(item)
-            if parts:
+            if len(parts) > 1:
                 return self.root / "Music" / Path(*parts[:-1], parts[-1] + ext)
-            return self.root / "Music" / safe_name(media["artist"], 80) / "Loose tracks" / f"{title}{ext}"
+            return self.root / "Music" / safe_name(media["artist"], 80) / "Loose tracks" / f"{parts[0] if parts else title}{ext}"
         src = self.cat.one("SELECT origin FROM sources WHERE item_id=? ORDER BY seen LIMIT 1", (item["id"],))
         where = safe_name(Path(src["origin"].split("→")[0].strip()).parent.name, 80) if src else "Unknown"
         return self.root / "Unsorted" / where / f"{safe_name(Path(item['name']).stem, 100)}{ext}"
@@ -403,7 +431,8 @@ class Archive:
                                              dir_separator_in_values=prefs.get("replace_dir_separator") or "_",
                                              windows=bool(prefs.get("windows_compatibility", True)),
                                              ascii_only=bool(prefs.get("ascii_filenames")),
-                                             underscores=bool(prefs.get("replace_spaces_with_underscores")))
+                                             underscores=bool(prefs.get("replace_spaces_with_underscores")),
+                                             replacements=prefs.get("win_compat_replacements"))
         except tagscript.ScriptError:
             parts = []
         if not parts:

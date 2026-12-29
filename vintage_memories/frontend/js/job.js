@@ -16,6 +16,9 @@ VM.job = (function ()
 	// each kind of work in its own dialog, so it can be followed again if the page is reopened
 	const KINDS = {
 		add: { dialog: "dlg-add", title: "Adding to the archive" },
+		compare: { dialog: "dlg-add", title: "Looking for what you don\u2019t have yet" },
+		sample: { dialog: "dlg-add", title: "Taking a test sample" },
+		tagged: { dialog: "dlg-add", title: "Filing what you\u2019ve tagged" },
 		facebook: { dialog: "dlg-facebook", title: "Keeping your Facebook memories" }
 	};
 	let following = null;
@@ -63,6 +66,10 @@ VM.job = (function ()
 					{
 						bar.style.width = (100 * job.done / job.total).toFixed(1) + "%";
 						text.textContent = job.done.toLocaleString("en-GB") + " of " + job.total.toLocaleString("en-GB") + (job.text ? ": " + job.text : "");
+					}
+					else if (job && job.text)
+					{
+						text.textContent = job.text;         // still finding out how much there is
 					}
 					following = setTimeout(poll, 400);
 					return;

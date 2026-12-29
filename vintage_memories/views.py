@@ -104,7 +104,7 @@ def library(eng) -> dict:
            "events_name": "Albums" if eng.a.kind == MUSIC else "Events",
            "years": [{"year": y, "count": n} for y, n in cat.years()], "tags": _tag_tree(eng),
            "look": len(needs_look(eng)), "dupes": len({d["item_id"] for d in eng.open_dupes()}),
-           "discarded": cat.one("SELECT COUNT(*) FROM discarded")[0], "held": len(eng.held()), "family": family,
+           "discarded": cat.one("SELECT COUNT(*) FROM discarded")[0], "held": len(eng.held()), "held_name": eng.a.held_in, "family": family,
            "due": len(eng.due())}
     if family:
         for key, name, kinds in KIND_GROUPS:
@@ -199,8 +199,10 @@ def items(eng, view: str) -> dict:
         rows, title = [r for r in map(cat.item, ids) if r], "Possible Duplicates"
         note = "Each of these looks like something else in the archive."
     elif kind == "held":
-        rows, title = eng.held(), "To Decide"
-        note = "Nothing has confirmed these as commercial, so nothing is assumed."
+        rows, title = eng.held(), eng.a.held_in
+        note = "Nothing has confirmed these as commercial, so nothing is assumed." if title == eng.a.TO_DECIDE else \
+            (f"Tag these with your own program, in {eng.a.root / title}, then choose I've tagged some. "
+             "Or add tagged copies: they take the place of these.")
     elif kind == "all":
         rows, title = cat.items(TOP), "Everything"
     else:

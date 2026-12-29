@@ -20,7 +20,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "vintage-memories-"));
 
 function serve()
 {
-	const p = spawn("python3", [path.join(__dirname, "sample.py"), path.join(tmp, "Sample Archive"), "--serve"], { stdio: ["ignore", "pipe", "inherit"] });
+	const p = spawn("python3", [path.join(__dirname, "sample.py"), path.join(tmp, "Sample Archive"), "--serve"],
+	{
+		stdio: ["ignore", "pipe", "inherit"],
+		// a home folder of its own, for the test samples it makes (but Python's packages from the real one)
+		env: Object.assign({ PYTHONUSERBASE: path.join(os.homedir(), ".local") }, process.env, { HOME: tmp })
+	});
 	return new Promise(function (resolve, reject)
 	{
 		p.stdout.once("data", function (d)
@@ -65,9 +70,24 @@ async function run(page, address)
 	// drag one thing onto another with the mouse; at(box): where on the other (its middle if not given)
 	const drag = async function (from, to, at)
 	{
-		await from.scrollIntoViewIfNeeded();
-		await page.waitForTimeout(200);
-		const a = await from.boundingBox();
+		let a = null;
+		for (let tries = 0; !a; tries++)
+		{
+			try
+			{
+				await from.scrollIntoViewIfNeeded({ timeout: 5000 });
+				await page.waitForTimeout(200);
+				a = await from.boundingBox();
+			}
+			catch (e)		// the list was drawn again just then: take hold of the new one
+			{
+				if (tries === 4)
+				{
+					throw e;
+				}
+			}
+			assert(a || tries < 4, "nothing to drag");
+		}
 		await page.mouse.move(a.x + a.width / 2, a.y + Math.min(a.height / 2, 40));
 		await page.mouse.down();
 		await page.mouse.move(a.x + a.width / 2 + 12, a.y + Math.min(a.height / 2, 40) + 12, { steps: 3 });
@@ -359,6 +379,36 @@ async function run(page, address)
 	assert.ok((await page.locator("#dlg-add").textContent()).includes("0 added"), "added again, nothing is kept twice");
 	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
 	await saved();
+
+	// just a test: a few of each type copied to a folder of their own, and nothing added
+	const total = await nav("Everything").textContent();
+	await page.getByRole("button", { name: "Add Files…" }).click();
+	await page.locator("#dlg-add textarea").fill(path.join(tmp, "Lake District 2025"));
+	assert.ok(await page.locator("#add-few").isHidden());
+	await page.locator("#add-test").check();
+	assert.ok(await page.locator("#add-event").isHidden() && await page.locator("#add-raw").isHidden(), "what's about the archive goes");
+	await page.locator("#add-few").fill("2");
+	await shot("sample");
+	await page.locator("#dlg-add").getByRole("button", { name: "Copy a sample" }).click();
+	await page.locator("#dlg-add").getByRole("heading", { name: "Done" }).waitFor();
+	await shot("sample-done");
+	assert.ok(fs.existsSync(path.join(tmp, "Vintage Memories tests", "Lake District 2025 sample", "Sample report.txt")));
+	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
+	assert.strictEqual(await nav("Everything").textContent(), total, "nothing was added");
+
+	// just look: what's there that isn't in an archive yet
+	await page.getByRole("button", { name: "Add Files…" }).click();
+	await page.locator("#dlg-add textarea").fill(path.join(tmp, "Lake District 2025"));
+	await page.locator("#add-compare").check();
+	assert.ok(await page.locator("#add-few").isHidden() && await page.locator("#add-event").isHidden());
+	await shot("compare");
+	await page.locator("#dlg-add").getByRole("button", { name: "Look", exact: true }).click();
+	await page.locator("#dlg-add").getByRole("heading", { name: "Done" }).waitFor();
+	await shot("compare-done");
+	assert.ok((await page.locator("#dlg-add").textContent()).includes("Everything here is in your archives already"));
+	assert.strictEqual(fs.readdirSync(path.join(tmp, "Vintage Memories reports")).length, 1);
+	await page.locator("#dlg-add").getByRole("button", { name: "OK" }).click();
+	assert.strictEqual(await nav("Everything").textContent(), total, "nothing was added");
 
 	// adding from a Facebook download (a browser has no file chooser: its path is typed)
 	await page.getByRole("button", { name: "Add Files…" }).click();

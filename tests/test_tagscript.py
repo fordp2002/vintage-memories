@@ -51,7 +51,9 @@ def test_functions_and_escapes():
 
 def test_values_never_make_folders_and_names_are_safe():
     m = dict(META, title='AC/DC: "Live"?', album="  Trailing dot. ")
-    assert render_path("%album%/%title%", m)[0] == ["Trailing dot", "AC_DC_ _Live__"]
+    assert render_path("%album%/%title%", m)[0] == ["Trailing dot_", "AC_DC_ _Live__"]       # as Picard does
+    assert render_path("%album%/%title%", m, replacements={":": "-", "?": ""})[0][1] == "AC_DC- _Live_"
+    assert render_path("%title%/%title%", dict(META, title=".."))[0] == ["__", "__"]        # never out of the folder
 
 
 def test_unknown_functions_reported_not_fatal():

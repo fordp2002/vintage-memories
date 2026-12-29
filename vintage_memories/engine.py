@@ -34,7 +34,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import GENERATOR, clusters, exactness, projects
+from . import GENERATOR, clusters, exactness, formats, projects
 from . import fingerprints as fp
 from . import music
 from . import musicbrainz
@@ -43,12 +43,12 @@ from . import location
 from . import places
 from . import sidecar
 from . import whereabouts
-from .collection import COLLECTIONS, MUSIC, is_collection, ref_hashes
+from .collection import COLLECTIONS, MUSIC, TAGGED, is_collection, lacks, ref_hashes
 from .catalogue import TOP
 from .convert import convert
 from .dates import file_date, find_date, iso, parse_iso, utc_now
 from .emails import MessageSummary, message_bytes, render
-from .kinds import (AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, JUNK_DIRS, OTHER, PHOTO, PLAYLIST, RAW_PHOTOS, VIDEO, is_junk, kind_of,
+from .kinds import (AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, JUNK_DIRS, OTHER, PHOTO, PLAYLIST, RAW_PHOTOS, VIDEO, is_cover, is_junk, kind_of,
                     looks_like_eml, looks_like_mbox)
 from .library import Archive, copy_dated, safe_name, sha256_file
 from .site import SiteBuilder
@@ -103,6 +103,11 @@ class Summary:
     possible_duplicates: int = 0
     versions_grouped: int = 0
     skipped: int = 0
+    repaired: int = 0                                       # damaged MIDI files put right (the original kept)
+    moved: int = 0                                          # music moved because Picard's settings have changed
+    damaged: int = 0                                        # and those that couldn't be: in Needs Repair
+    needs_tagging: int = 0                                  # of those added, not tagged your way yet
+    retagged: int = 0                                       # already there, now with your tags
     raw_pairs: int = 0                                      # RAW files put with the JPEG of the same shot
     raw_pairs_left: int = 0                                 # one of a RAW and JPEG pair not kept, as chosen
     trips: int = 0                                          # trips found among posts, made into events
@@ -122,6 +127,8 @@ class Summary:
             parts.append(f"{self.converted} converted to modern formats")
         if self.duplicates:
             parts.append(f"{self.duplicates} already in the archive")
+        if self.retagged:
+            parts.append(f"{self.retagged} filed again by the tags you've given them")
         if self.enriched:
             parts.append(f"{self.enriched} already there now have more detail")
         if self.turned_away:
@@ -143,6 +150,14 @@ class Summary:
         if self.problems:
             parts.append(f"{len(self.problems)} with problems")
         s = ", ".join(parts) + "."
+        if self.repaired:
+            s += f" {self.repaired} damaged file(s) were repaired, and their originals kept."
+        if self.moved:
+            s += f" {self.moved} file(s) were moved first, to follow your Picard naming script."
+        if self.damaged:
+            s += f" {self.damaged} are damaged and couldn't be repaired: they're in Needs Repair."
+        if self.needs_tagging:
+            s += f" {self.needs_tagging} of them aren't tagged yet: they're in Needs Tagging."
         if self.raw_pairs:
             s += f" {self.raw_pairs} photo(s) stored both as RAW and JPEG are shown once, by the JPEG."
         if self.raw_pairs_left:
@@ -167,9 +182,12 @@ class Engine:
         self._dhash_cache: list | None = None
         (self.a.data / "discarded").mkdir(parents=True, exist_ok=True)
         self._refile_old_originals()
+        self._refile_untagged()
         self._raw_previews()
         if self.pair_raws():
             self.save()
+        if self.a.kind == MUSIC and not self.cat.one("SELECT 1 FROM items LIMIT 1"):
+            self.follow_picard()                    # a new one; else when something is next added or filed
 
     # ------------------------------------------------------------ RAW and JPEG of one shot
 
@@ -277,6 +295,26 @@ class Engine:
         self.save()
         self.log(f"Filed {moved} original(s) by date.")
 
+    def _refile_untagged(self) -> None:
+        """Music and MIDI collections made before there was a Needs Tagging folder held things in To Decide:
+        file them, once, by the tags they have, or in Needs Tagging."""
+        if self.a.read_only or self.a.kind not in TAGGED or not self.cat.one(
+                "SELECT 1 FROM items WHERE lib_path LIKE 'To Decide/%' LIMIT 1"):
+            return
+        if self.a.kind == "midi":
+            try:
+                formats.miditagger()
+            except formats.NeedsMiditagger as e:
+                self.log(str(e))
+                return
+        ids = [r["id"] for r in self.cat.items("lib_path LIKE 'To Decide/%' AND packed=0")]
+        for i in ids:
+            lib = self.a.abs(self.cat.item(i)["lib_path"])
+            if self.a.kind != MUSIC and lib.exists() and formats.riff_info(lib.read_bytes()).get("tagged"):
+                self._take_tags(i, lib)             # tags that weren't read before
+        self._refile(ids, {r["id"] for r in self.cat.q("SELECT id FROM events WHERE folder LIKE 'To Decide/%'")})
+        self.save()
+
     # ================================================================ adding files and folders
 
     def expand(self, paths: list[Path]) -> list[Path]:
@@ -303,13 +341,17 @@ class Engine:
                                          and not (d / n).is_symlink() and (d / n).resolve() != self.a.root)
                     for fn in sorted(filenames):
                         f = d / fn
-                        if f.is_file() and not f.is_symlink() and not is_junk(f):
+                        if f.is_file() and not f.is_symlink() and \
+                                (not is_junk(f) or (self.a.kind == MUSIC and is_cover(f))):
                             out.append((f, p))
         return out
 
     def import_paths(self, paths: list[Path], event_id: int | None = None, kind: str | None = None,
                      progress: ProgressFn | None = None, cancel: CancelFn | None = None) -> Summary:
         s = Summary()
+        if self.a.kind == "midi":
+            formats.miditagger()                # say so now if it's missing, not once for each file
+        s.moved = self.follow_picard()
         from .facebook import is_download
         if self.a.kind == "family":
             s.facebook = [str(p) for p in paths if is_download(Path(p))]
@@ -338,6 +380,11 @@ class Engine:
         if progress:
             progress(len(files), len(files), "Looking for versions of the same work…")
         if self.a.kind == MUSIC:
+            if "_multiartist" in self.a.tagging["naming"]["script"]:
+                # a track by someone else may have changed what the album's other tracks are called
+                for ev in {it["event_id"] for i in s.item_ids if (it := self.cat.item(i)) and it["event_id"]}:
+                    for it in self.cat.items("event_id=? AND packed=0", (ev,)):
+                        self.a.place(it["id"])
             self._attach_found_covers()
         elif not is_collection(self.a.kind):
             s.versions_grouped += self.group_versions(s.item_ids)
@@ -345,6 +392,9 @@ class Engine:
         if self.a.kind == "family" and not (cancel and cancel()):
             # new photos or location history may place what couldn't be placed before (see whereabouts.py)
             s.located, s.not_located, _ = whereabouts.improve(self, online=False)
+        if self.a.kind in TAGGED:
+            s.needs_tagging = sum(1 for i in s.item_ids if (it := self.cat.item(i)) and not self.a.is_known(it)
+                                  and not json.loads(it["media"] or "{}").get("damaged"))
         s.choices += self._held_choices(s.item_ids)
         s.choices += self._originals_choices(s.choices_originals)
         if progress:
@@ -423,6 +473,252 @@ class Engine:
 
     # ================================================================ music collections
 
+    def _tag_music(self, item_id: int, media: dict, album: int | None) -> None:
+        if media.get("artist") and (not album or media["artist"] != music.album_artist(media)):
+            self.tags.tag_items([item_id], self.tags.find_or_make(ARTIST, media["artist"]), "found")
+        if media.get("genre") and not album:
+            self.tags.tag_items([item_id], self.tags.find_or_make(GENRE, media["genre"]), "found")
+
+    def _cover_from(self, path: Path, media: dict, album: int) -> None:
+        """The picture inside a track, for its album if that hasn't got one."""
+        if media.get("has_cover") and not self._album_details(album).get("cover"):
+            with tempfile.TemporaryDirectory(dir=self.a.tmp) as work:
+                pic = Path(work) / "cover.jpg"
+                if music.extract_cover(path, pic):
+                    self.set_album_cover(album, pic)
+
+    # ================================================================ files you've tagged
+
+    # The tags are yours, made with your own program (MusicBrainz Picard, miditagger). They decide where a
+    # file goes and which of two copies of the same music is kept; they're never changed here.
+
+    def _tags_of(self, path: Path) -> dict:
+        """What a file's own tags say (with "known" set if it's tagged as you tag things)."""
+        media = music.read(path) if self.a.kind == MUSIC else self._describe_collected(COLLECTIONS[self.a.kind], path, path.name)
+        if self.a.kind == MUSIC and not lacks(MUSIC, media):
+            media["known"] = "MusicBrainz ids in the file's own tags"
+        return media
+
+    def _better_tags(self, it, theirs: dict, mtime: float | None) -> bool:
+        """Is another copy of the same music, tagged like this, the one to keep?"""
+        if lacks(self.a.kind, theirs):
+            return False
+        mine = json.loads(it["media"] or "{}")
+        if lacks(self.a.kind, mine):
+            return True
+        if self.a.kind == MUSIC and mine.get("mb_release") != theirs.get("mb_release"):
+            return False                        # another release of the album: the first one stands
+        if self.a.kind == MUSIC:                # the one that says which disc and track it is
+            for k in ("disc", "track"):
+                if bool(mine.get(k)) != bool(theirs.get(k)):
+                    return bool(theirs.get(k))
+        keys = ("title", "artist", "author", "album", "album_artist", "track", "disc", "year", "genre", "comment")
+        if all(mine.get(k) == theirs.get(k) for k in keys):
+            return False
+        # both tagged, but differently: the one tagged last
+        return bool(mtime and it["file_date"] and mtime > parse_iso(it["file_date"]).timestamp() + 2)
+
+    def _take_tags(self, item_id: int, path: Path, move: bool = False) -> None:
+        """File an item by the tags in this copy of it (the same music, already checked), and keep this copy.
+        path may be the archive's own file, tagged where it is. move: it's in the archive too, so goes from there."""
+        it = self.cat.item(item_id)
+        lib = self.a.abs(it["lib_path"])
+        sha, mtime = sha256_file(path), path.stat().st_mtime
+        old, media = json.loads(it["media"] or "{}"), self._tags_of(path)
+        media = {**{k: old[k] for k in ("known", "identified", "folder") if k in old}, **media}
+        changes = {"media": json.dumps(media), "file_date": file_date(mtime),
+                   "title": media.get("title") or Path(path.name).stem}
+        if lacks(self.a.kind, media):
+            changes["title"] = it["title"]
+        if media.get("year"):
+            changes["date"], changes["date_source"] = f"{media['year']}-01-01 12:00:00", "tag"
+        with tempfile.TemporaryDirectory(dir=self.a.tmp) as work:
+            new = None
+            if path != lib or (self.a.kind == "midi" and formats.midi_legal(path.read_bytes())[1]):
+                new = Path(work) / path.name    # have the new copy, checked, before anything is changed
+                copy_dated(path, new)
+                if sha256_file(new) != sha:
+                    raise OSError("it changed while it was being copied")
+            album = None
+            if self.a.kind == MUSIC:
+                album = self._album_for(media) if media.get("album") else None
+                changes["event_id"] = album
+            self.cat.update_item(item_id, **changes)
+            if new:
+                self._make_legal(item_id, new, path, path.name, sha)
+                self.a.place(item_id, new)
+            elif self.a.kind == "midi":
+                self.cat.update_item(item_id, problem=f"This MIDI file is damaged: {media['damaged']}"
+                                     if media.get("damaged") else None)
+        if new:
+            now = self.a.abs(self.cat.item(item_id)["lib_path"])
+            if lib and lib != now and lib.exists():
+                lib.unlink()                    # the same music, without these tags
+                self.a.sidecar_of(lib).unlink(missing_ok=True)
+                self.a._prune(lib.parent)
+            if move:
+                path.unlink()                   # filed now
+            sha2 = self.cat.item(item_id)["lib_sha"]
+            if sha2 != sha and not self.cat.find_prints("bytes", sha2):
+                self.cat.add_prints("item", item_id, {"bytes": sha2})
+        else:
+            self.cat.update_item(item_id, lib_sha=sha)
+        if not self.cat.find_prints("bytes", sha):
+            self.cat.add_prints("item", item_id, {"bytes": sha})
+        for r in self.tags.own_tags(item_id):
+            if r["source"] == "found":
+                self.remove_tag([item_id], r["id"])     # what the old tags said
+        if self.a.kind == MUSIC:
+            self._tag_music(item_id, media, album)
+        else:
+            self._tag_collected(item_id, media)
+        was = it["event_id"]
+        self._refile([item_id], {e for e in (album, was) if e})
+        if was and was != album and not self.cat.items("event_id=?", (was,)):
+            self.delete_event(was)
+        if album:
+            self._cover_from(self.a.abs(self.cat.item(item_id)["lib_path"]), media, album)
+        self.reindex([item_id])
+
+    # The exception to keeping nothing twice: the same recording on another album, another release of it,
+    # another disc, or twice on one disc, is another track, so that no album has a gap. It takes tags to
+    # know where a file is from: one that isn't tagged is just another copy.
+
+    @staticmethod
+    def _album_of(media: dict) -> tuple | None:
+        """Where a tagged file is from: (its MusicBrainz release, the album's artist and name, disc, track).
+        None: can't tell."""
+        if lacks(MUSIC, media) or not media.get("album"):
+            return None
+        return (media.get("mb_release"),
+                (norm_text(music.album_artist(media) or "Unknown artist"), norm_text(media["album"])),
+                media.get("disc"), media.get("track"))
+
+    def _album_of_item(self, it) -> tuple | None:
+        if not it or it["packed"]:
+            return None
+        media = json.loads(it["media"] or "{}")
+        ev = self.cat.event(it["event_id"]) if it["event_id"] else None
+        if ev and ev["kind"] == "album":        # as it's filed, which you may have put right
+            media["album"] = ev["name"]
+            media["album_artist"] = json.loads(ev["details"] or "{}").get("artist") or media.get("album_artist")
+        return self._album_of(media)
+
+    @staticmethod
+    def _apart(a: tuple | None, b: tuple | None) -> bool:
+        """Are these certainly two different places: another album or release, another disc, or another track of it?"""
+        if not a or not b:
+            return False
+        if a[0] != b[0] if a[0] and b[0] else a[1] != b[1]:
+            return True
+        return any(x and y and x != y for x, y in zip(a[2:], b[2:]))
+
+    def _certain_music(self, prints: dict, album: tuple | None, sha: str | None = None):
+        """As _certain, for a track from this album: the same recording on another album isn't the same thing."""
+        found = {(r["owner"], r["owner_id"]) for m in ("bytes", "stream", "pcm") if prints.get(m)
+                 for r in self.cat.find_prints(m, prints[m])}
+        items = [it for o, i in sorted(found) if o == "item" and (it := self.cat.item(i))]
+        for it in items:
+            if sha and sha in (it["sha256"], it["lib_sha"]):
+                return ("item", it["id"])
+        theirs = [(it, self._album_of_item(it)) for it in items]
+        for it, a in sorted(theirs, key=lambda x: x[1] is None):        # the one on its album, then one untagged
+            if not self._apart(album, a):
+                return ("item", it["id"])
+        for _o, i in sorted(x for x in found if x[0] == "discarded"):
+            row = self.cat.one("SELECT printinfo FROM discarded WHERE id=?", (i,))
+            was = json.loads(row["printinfo"] or "{}").get("album") if row else None
+            was = (was[0], tuple(was[1]), *was[2:]) if was else None
+            exact = sha and self.cat.prints_of("discarded", i).get("bytes") == sha
+            if exact or not self._apart(album, was) and (was or not items):
+                return ("discarded", i)
+        return None
+
+    def _same_music(self, item_id: int, path: Path) -> bool:
+        have, now = self.cat.prints_of("item", item_id), self._music_prints(path)
+        return any(have.get(k) and have.get(k) == v for k, v in now.items())
+
+    def _music_prints(self, path: Path) -> dict:
+        """The fingerprints that tagging a file doesn't change."""
+        if self.a.kind == MUSIC:
+            return fp.audio_hashes(path)
+        c = COLLECTIONS[self.a.kind].content(path)
+        return {"content": f"{self.a.kind}:{c}"} if c else {}
+
+    def take_tagged(self, progress: ProgressFn | None = None, cancel: CancelFn | None = None) -> Summary:
+        """You've tagged files in the archive itself, in Needs Tagging or where they were filed, with your own
+        program: file them by their tags now. Files it renamed or moved within Needs Tagging are found by
+        their music."""
+        s = Summary()
+        if self.a.kind not in TAGGED or self.a.read_only:
+            return s
+        if self.a.kind == "midi":
+            formats.miditagger()
+        s.moved = self.follow_picard()
+        rows = [r for r in self.cat.items(TOP) if not r["packed"] and r["lib_path"]]
+        mine = {self.a.abs(r["lib_path"]) for r in rows}
+        moved = []
+        for p in sorted(p for d in {self.a.held_in, self.a.NEEDS_REPAIR} for p in (self.a.root / d).rglob("*")):
+            right = kind_of(p) == AUDIO if self.a.kind == MUSIC else \
+                p.suffix.lower() in COLLECTIONS[self.a.kind].extensions
+            if p not in mine and p.is_file() and not is_junk(p) and right:
+                moved.append(p)
+        total = len(rows) + len(moved)
+        for n, it in enumerate(rows):
+            if cancel and cancel():
+                break
+            if progress:
+                progress(n, total, it["title"])
+            lib = self.a.abs(it["lib_path"])
+            try:
+                if not lib.exists():
+                    continue
+                # its date shows whether anything has written to it (some disks keep dates only to 2 seconds)
+                off = abs(lib.stat().st_mtime - parse_iso(it["file_date"]).timestamp()) if it["file_date"] else 0
+                if it["file_date"] and off < 0.0001 and self.a.is_known(it):
+                    continue
+                if off < 2 and sha256_file(lib) == it["lib_sha"]:
+                    continue
+                mended = json.loads(it["media"] or "{}").get("damaged") and not formats.midi_legal(lib.read_bytes())[2]
+                if mended:                      # you've repaired it, so its fingerprint is a new one
+                    self.cat.add_prints("item", it["id"], self._music_prints(lib))
+                elif not self._same_music(it["id"], lib):
+                    s.problems.append(f"{it['lib_path']}: the music itself has changed, so it's left as it is")
+                    continue
+                before = it["lib_path"]
+                self._take_tags(it["id"], lib)
+                s.retagged += self.cat.item(it["id"])["lib_path"] != before
+            except Exception as e:
+                s.problems.append(f"{it['lib_path']}: {e}")
+        for n, p in enumerate(moved):
+            if cancel and cancel():
+                break
+            if progress:
+                progress(len(rows) + n, total, p.name)
+            try:
+                prints = self._music_prints(p)
+                hit = self._certain(prints)
+                if self.a.kind == MUSIC and hit:
+                    # the same recording can be on several albums: this is the one whose file isn't where it was
+                    same = {r["owner_id"] for m, v in prints.items() for r in self.cat.find_prints(m, v) if r["owner"] == "item"}
+                    gone = [i for i in sorted(same) if (it := self.cat.item(i)) and it["lib_path"] and not self.a.abs(it["lib_path"]).exists()]
+                    hit = ("item", gone[0]) if gone else self._certain_music(prints, self._album_of(self._tags_of(p))) or hit
+                if not hit or hit[0] != "item":
+                    s.problems.append(f"{self.a.rel(p)}: not something this collection has. Add it from where you have it")
+                    continue
+                it = self.cat.item(hit[1])
+                if self.a.abs(it["lib_path"]).exists() and not self._better_tags(it, self._tags_of(p), p.stat().st_mtime):
+                    s.problems.append(f"{self.a.rel(p)}: a second copy of {it['lib_path']}, left where it is")
+                    continue
+                self._take_tags(it["id"], p, move=True)
+                s.retagged += 1
+                self.a._prune(p.parent)
+            except Exception as e:
+                s.problems.append(f"{self.a.rel(p)}: {e}")
+        self.save()
+        self.log(s.text())
+        return s
+
     def _import_music(self, path: Path, name: str, origin: str, mtime, k: str, s: Summary) -> int | None:
         ext = Path(name).suffix.lower()
         if k == PHOTO and COVER_NAMES.match(Path(name).stem):
@@ -435,24 +731,28 @@ class Engine:
             s.skipped += 1
             return None
         sha = sha256_file(path)
-        hit = self._certain({"bytes": sha})
-        prints = {}
+        hit = self._certain_music({"bytes": sha}, None, sha)
+        it = self.cat.item(hit[1]) if hit and hit[0] == "item" else None
+        media, album_of, prints = None, None, {}
+        if not hit or it and sha not in (it["sha256"], it["lib_sha"]):  # not that very file: which album is it from?
+            media = music.read(path)
+            album_of = self._album_of(media)
+            hit = self._certain_music({"bytes": sha}, album_of, sha)
         if not hit:
             prints = fp.sound(path)
-            hit = self._certain(prints)
+            hit = self._certain_music(prints, album_of, sha)
         if hit:
             oid = self._known(hit, {"bytes": sha}, path, name, origin, mtime, None, k, s)
             if oid:
                 self._track_folder(oid, path)
             return oid
-        media = music.read(path)
         title = media.get("title") or re.sub(r"^\d+[\s.\-_]+", "", Path(name).stem)
         if media.get("year"):
             date, source = f"{media['year']}-01-01 12:00:00", "tag"
         else:
             dt, source = find_date(path, name, AUDIO, mtime)
             date = iso(dt)
-        if media.get("mb_release") or media.get("mb_recording"):
+        if not lacks(MUSIC, media):
             media["known"] = "MusicBrainz ids in the file's own tags"
         album = self._album_for(media) if media.get("album") else None
         item_id = self.cat.add_item(sha, name, title, AUDIO, date, source, event_id=album, media=json.dumps(media),
@@ -462,17 +762,9 @@ class Engine:
             dest = Path(work) / name
             copy_dated(path, dest)                # kept exactly as it is
             self.a.place(item_id, dest)
-        if media.get("artist") and media.get("artist") != music.album_artist(media):
-            self.tags.tag_items([item_id], self.tags.find_or_make(ARTIST, media["artist"]), "found")
-        elif media.get("artist") and not album:
-            self.tags.tag_items([item_id], self.tags.find_or_make(ARTIST, media["artist"]), "found")
-        if media.get("genre") and not album:
-            self.tags.tag_items([item_id], self.tags.find_or_make(GENRE, media["genre"]), "found")
-        if album and media.get("has_cover") and not self._album_details(album).get("cover"):
-            with tempfile.TemporaryDirectory(dir=self.a.tmp) as work:
-                pic = Path(work) / "cover.jpg"
-                if music.extract_cover(path, pic):
-                    self.set_album_cover(album, pic)
+        self._tag_music(item_id, media, album)
+        if album:
+            self._cover_from(path, media, album)
         self._save_prints(item_id, {"bytes": sha, **prints})
         self._track_folder(item_id, path)
         self.reindex([item_id])
@@ -498,6 +790,10 @@ class Engine:
         ext = Path(name).suffix.lower()
         if t.extensions and ext not in t.extensions:
             s.skipped += 1
+            return None
+        if t.key == "midi" and b"MThd" not in path.read_bytes():
+            s.skipped += 1
+            s.problems.append(f"{origin}: not a MIDI file, whatever its name says, so it's left out")
             return None
         sha = sha256_file(path)
         prints = {"bytes": sha}
@@ -530,16 +826,35 @@ class Engine:
         self.cat.add_source(item_id, origin, self._offered)
         with tempfile.TemporaryDirectory(dir=self.a.tmp) as work:
             dest = Path(work) / name
-            copy_dated(path, dest)                 # kept exactly as it is
+            copy_dated(path, dest)                 # kept exactly as it is, unless it's damaged
+            changes = self._make_legal(item_id, dest, path, name, sha)
             self.a.place(item_id, dest)
         self._tag_collected(item_id, media)
         self._save_prints(item_id, prints)
+        if changes:
+            s.repaired += 1
+            self.cat.add_prints("item", item_id, {"bytes": self.cat.item(item_id)["lib_sha"]})
+        if media.get("damaged"):
+            s.damaged += 1
         self.reindex([item_id])
         s.added += 1
         s.item_ids.append(item_id)
         self.log(f"Added {title}" + (f" (identified from {media['identified']['list']})"
                                      if media.get("identified") else ""))
         return item_id
+
+    def _make_legal(self, item_id: int, copy: Path, offered: Path, name: str, sha: str) -> list[str]:
+        """Put right a damaged MIDI file, in the archive's copy of it. The original is kept as it was. What
+        can't be put right is said on the item. Returns what was done."""
+        if self.a.kind != "midi":
+            return []
+        fixed, changes, trouble = formats.midi_legal(copy.read_bytes())
+        self.cat.update_item(item_id, problem=f"This MIDI file is damaged: {trouble}" if trouble else None,
+                             **({"convert_note": "Repaired: " + "; ".join(changes)} if changes else {}))
+        if changes:
+            self.cat.add_original(item_id, self.a.keep_original(offered, name, sha, item_id), sha, name)
+            copy.write_bytes(fixed)
+        return changes
 
     def _describe_collected(self, t, path: Path, name: str) -> dict:
         media = {}
@@ -554,8 +869,12 @@ class Engine:
         except Exception:
             ref = None
         if ref:
-            media = self._merge_reference(media, ref)
-            media["known"] = f"on the reference list {ref['list']}"
+            own = {k: v for k, v in media.items() if media.get("tagged")}
+            media = {**self._merge_reference(media, ref), **own}            # your own tags win over a list's
+            if not media.get("damaged"):
+                media["known"] = f"on the reference list {ref['list']}"
+        elif media.get("tagged") and not media.get("damaged"):
+            media["known"] = "the file's own tags"
         return media
 
     @staticmethod
@@ -612,7 +931,8 @@ class Engine:
             if (media.get("identified") or {}).get("list") == ref["list"] and media.get("known") \
                     and media.get("title") == ref.get("title"):
                 continue
-            media = self._merge_reference(media, ref)
+            own = {k: v for k, v in media.items() if media.get("tagged")}
+            media = {**self._merge_reference(media, ref), **own}
             media["known"] = f"on the reference list {ref['list']}"
             changes = {"media": json.dumps(media)}
             if media.get("title"):
@@ -647,15 +967,20 @@ class Engine:
         return json.loads(ev["details"] or "{}") if ev else {}
 
     def _album_for(self, media: dict) -> int:
-        """The album these tags describe, made if new."""
+        """The album these tags describe, made if new. Two releases of the same name are two albums."""
         artist = music.album_artist(media) or "Unknown artist"
         want = (norm_text(artist), norm_text(media["album"]))
-        for ev in self.cat.q("SELECT * FROM events WHERE kind='album'"):
-            d = json.loads(ev["details"] or "{}")
-            if (norm_text(d.get("artist", "")), norm_text(ev["name"])) == want:
-                if media.get("year") and not d.get("year"):
-                    self.update_album(ev["id"], details={"year": media["year"]})
-                return ev["id"]
+        release = media.get("mb_release")
+        named = [(ev, d) for ev in self.cat.q("SELECT * FROM events WHERE kind='album'")
+                 if (norm_text((d := json.loads(ev["details"] or "{}")).get("artist", "")), norm_text(ev["name"])) == want]
+        same = [x for x in named if x[1].get("mb_release") == release] or \
+            [x for x in named if not release or not x[1].get("mb_release")]
+        if same:
+            ev, d = same[0]
+            learnt = {k: media[k] for k in ("year", "mb_release") if media.get(k) and not d.get(k)}
+            if learnt:
+                self.update_album(ev["id"], details=learnt)
+            return ev["id"]
         details = {"artist": artist, "source": "tags"}
         for k in ("year", "mb_release", "mb_release_group", "label"):
             if media.get(k):
@@ -708,6 +1033,10 @@ class Engine:
             return
         mine = json.loads(it["media"] or "{}")
         theirs = music.read(path)
+        if self._better_tags(it, theirs, path.stat().st_mtime):
+            self._take_tags(item_id, path)
+            s.retagged += 1
+            return
         added = {k: v for k, v in theirs.items() if k not in mine and k not in ("codec", "bitrate", "sample_rate",
                                                                              "lossless", "duration", "has_cover")}
         changes = {}
@@ -1222,7 +1551,13 @@ class Engine:
             self._enrich_music(oid, path, origin, s)
         elif is_collection(self.a.kind):
             self.cat.add_source(oid, origin, self._offered)
-            self.log(f"Already here: {name}")
+            if self.a.kind in TAGGED and extra_prints.get("bytes") != it["lib_sha"] \
+                    and self._better_tags(it, self._tags_of(path), mtime):
+                self._take_tags(oid, path)
+                s.retagged += 1
+                self.log(f"Already here, but not with these tags: {name} is kept instead")
+            else:
+                self.log(f"Already here: {name}")
         else:
             self.enrich(oid, path, name, origin, mtime, event_id, kind, s)
         return oid
@@ -1251,6 +1586,7 @@ class Engine:
         """Things that look like the same thing as item_id: (owner, id, how)."""
         mine = self.cat.prints_of("item", item_id)
         info = self._info("item", item_id)
+        album = self._album_of_item(self.cat.item(item_id)) if self.a.kind == MUSIC else None
         out: dict[tuple[str, int], str] = {}
 
         def add(owner, oid, how):
@@ -1260,6 +1596,8 @@ class Engine:
                 theirs = self.cat.prints_of("discarded", oid)
                 if any(mine.get(m) and mine.get(m) == theirs.get(m) for m in fp.CERTAIN):
                     return              # a copy that was merged into this one
+            if self.a.kind == MUSIC and owner == "item" and self._apart(album, self._album_of_item(self.cat.item(oid))):
+                return                  # on another album: both are kept
             out[(owner, oid)] = how
 
         if "dhash" in mine:
@@ -1506,9 +1844,12 @@ class Engine:
 
     def _move_prints_to_discarded(self, item_id: int, it, reason: str, thumb: Path | None,
                                   held: tuple[str, str] | None = None) -> int:
+        info = it["printinfo"]
+        if self.a.kind == MUSIC and not reason.startswith(("moved to ", "kept as ")) and (album := self._album_of_item(it)):
+            info = json.dumps({**json.loads(info or "{}"), "album": album})     # only that album's copy is turned away
         did = self.cat.run("INSERT INTO discarded(name, title, kind, date, printinfo, reason, discarded, held, until) "
                            "VALUES(?,?,?,?,?,?,?,?,?)", (it["name"], it["title"], it["kind"], it["date"],
-                                                         it["printinfo"], reason, utc_now(), *(held or (None, None))))
+                                                         info, reason, utc_now(), *(held or (None, None))))
         if thumb and thumb.exists():
             dest = self.a.data / "discarded" / f"{did}.jpg"
             shutil.copyfile(thumb, dest)
@@ -1913,6 +2254,9 @@ class Engine:
                 for r in self.cat.find_prints(method, mine[method]):
                     if r["owner"] == "item" and r["owner_id"] != it["id"] and self._alive("item", r["owner_id"]) \
                             and self.cat.item(it["id"]):
+                        if self.a.kind == MUSIC and self._apart(self._album_of_item(self.cat.item(it["id"])),
+                                                                self._album_of_item(self.cat.item(r["owner_id"]))):
+                            continue            # on two albums: both are kept
                         keep = self.better_copy(it["id"], r["owner_id"])
                         drop = r["owner_id"] if keep == it["id"] else it["id"]
                         self.keep_one(keep, drop)
@@ -2093,7 +2437,7 @@ class Engine:
         into the music files. The sound is checked afterwards: if it would differ in any way, the file is
         left exactly as it was."""
         out = {"written": 0, "already": 0, "refused": 0, "problems": []}
-        if self.a.kind != MUSIC or not self.settings.get("write_tags", True):
+        if self.a.kind != MUSIC or not self.settings.get("write_tags", False):
             return out
         rows = [self.cat.item(i) for i in item_ids] if item_ids is not None else self.cat.items(TOP)
         for n, it in enumerate(rows):
@@ -2565,13 +2909,15 @@ class Engine:
         fams = [f for f in self.settings.get("family_archives", []) if Path(f).exists()]
         out = []
         for folder, ids in groups.items():
-            opts = [("later", "Decide later (it waits in To Decide)"),
+            tagged = self.a.kind in TAGGED
+            opts = [("later", "Leave it in Needs Tagging, to tag with your own program" if tagged
+                     else "Decide later (it waits in To Decide)"),
                     ("commercial", "It's commercial: file it in the collection")]
             if fams:
                 opts.append(("family", f"It's personal: move it to {Path(fams[0]).name}"))
                 if self.a.kind == MUSIC:
                     opts.append(("playlist", f"Keep just the playlist, in {Path(fams[0]).name}"))
-            out.append(Choice(f"held:{folder}", f"Not known to be commercial: {folder}",
+            out.append(Choice(f"held:{folder}", f"{'Not tagged yet' if tagged else 'Not known to be commercial'}: {folder}",
                               f"{len(ids)} file(s)", opts, "later", {"ids": ids, "family": fams[0] if fams else "",
                                                                     "name": folder}))
         return out
@@ -2922,8 +3268,28 @@ class Engine:
         if is_collection(self.a.kind):
             picard.set_collection_naming(self.a.root, self.a.kind, None)
         else:
-            (self.a.root / picard.PREFS_FILE).unlink(missing_ok=True)
+            picard.dont_follow(self.a.root)
         return self.apply_tagging()
+
+    def follow_picard(self) -> int:
+        """A music collection is filed as your Picard.ini says: if that has changed since, bring the
+        collection into line. Returns how many files moved."""
+        from . import picard
+        if self.a.kind != MUSIC or self.a.read_only:
+            return 0
+        ini, trouble = picard.to_follow(self.a.root)
+        if trouble:
+            self.log(trouble)
+        if not ini:
+            return 0
+        try:
+            r = self.import_tagging(ini)
+        except ValueError as e:
+            self.log(str(e))
+            return 0
+        for n in r["notes"]:
+            self.log(n)
+        return r["moved"]
 
     def use_collection_naming(self, path: Path) -> dict:
         """Name this collection's files with a Picard naming script of your own (.pnsp or a script file)."""
@@ -3162,7 +3528,9 @@ class Engine:
         sc = src.cat
         it = sc.item(sid)
         prints = sc.prints_of("item", sid)
-        hit = self._certain({"bytes": it["sha256"], **{k: v for k, v in prints.items() if k in fp.CERTAIN}})
+        same = {"bytes": it["sha256"], **{k: v for k, v in prints.items() if k in fp.CERTAIN}}
+        hit = self._certain_music(same, src._album_of_item(it), it["sha256"]) if self.a.kind == src.a.kind == MUSIC \
+            else self._certain(same)
         origin = f"{src.a.root.name} (a section of another archive): {(sc.sources(sid) or [it['name']])[0]}"
         if hit and hit[0] == "discarded":
             s.turned_away += 1
@@ -3282,6 +3650,13 @@ class Engine:
                     self.cat.update_item(it["id"], lib_sha=sha)
                     if not self.cat.find_prints("bytes", sha):
                         self.cat.add_prints("item", it["id"], {"bytes": sha})
+                    notes.append(f"Retagged by another program (the music itself is unchanged): {it['lib_path']}")
+            self.save()
+        elif self.a.kind in TAGGED:
+            for it in self.cat.items("packed=0 AND lib_path IS NOT NULL"):
+                lib = self.a.abs(it["lib_path"])
+                if lib.exists() and it["lib_sha"] and sha256_file(lib) != it["lib_sha"] and self._same_music(it["id"], lib):
+                    self.cat.update_item(it["id"], lib_sha=sha256_file(lib))
                     notes.append(f"Retagged by another program (the music itself is unchanged): {it['lib_path']}")
             self.save()
         r = self.a.check(progress, cancel)

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import shutil
 import struct
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,12 +36,15 @@ def qmap(d: dict) -> bytes:
     return out
 
 
+FLAG = b""              # QSettings leaves out the "is null" byte that newer QDataStreams write (as real files show)
+
+
 def qvariant(v) -> bytes:
     if isinstance(v, dict):
-        return struct.pack(">I", 8) + b"\0" + qmap(v)
+        return struct.pack(">I", 8) + FLAG + qmap(v)
     if isinstance(v, bool):
-        return struct.pack(">I", 1) + b"\0" + bytes([v])
-    return struct.pack(">I", 10) + b"\0" + qstr(str(v))
+        return struct.pack(">I", 1) + FLAG + bytes([v])
+    return struct.pack(">I", 10) + FLAG + qstr(str(v))
 
 
 def qsettings_escape(data: bytes) -> str:
@@ -86,6 +90,19 @@ def test_reads_picard_ini_with_packed_scripts(tmp_path: Path):
     assert prefs["cover_image_filename"] == "folder" and prefs["save_images_to_files"] is True
     assert prefs["genres_filter"] == "-seen live\n-rock"
     assert picard.filter_genres(["Rock", "Pop", "Seen Live", "Jazz"], prefs) == ["Pop", "Jazz"]
+
+
+def test_a_packed_script_in_quotes(tmp_path: Path, monkeypatch):
+    """How Picard really writes it when there's a comma or semicolon in it, as there is in nearly any script."""
+    ini = picard_ini(tmp_path / "Picard.ini")
+    lines = [f'{k}="{v}"' if k == "file_renaming_scripts" else f"{k}={v}" if v else k
+             for k, _, v in (l.partition("=") for l in ini.read_text().splitlines())]
+    ini.write_text("\n".join(lines) + "\n")
+    assert '="@Variant(' in ini.read_text()
+    prefs, notes = picard.preferences_from_ini(ini)
+    assert not notes and prefs["naming"] == {"title": "My naming", "script": SCRIPT}
+    monkeypatch.setattr(sys.modules[__name__], "FLAG", b"\0")                  # with that byte
+    assert picard.preferences_from_ini(picard_ini(ini))[0]["naming"]["script"] == SCRIPT
 
 
 def test_old_style_and_unreadable_scripts(tmp_path: Path):
@@ -136,3 +153,85 @@ def test_music_follows_picard(tmp_path: Path):
     # forgetting the preferences goes back to Vintage Memories' own way
     eng.forget_tagging()
     assert sorted(r["lib_path"] for r in eng.cat.items("1")) == before
+
+
+def track(path: Path, n: int, **more) -> Path:
+    import subprocess
+    tags = {"title": f"Song {n}", "artist": "The Band", "album_artist": "The Band", "album": "Debut", "track": f"{n}/3", "date": "1990",
+            "MusicBrainz Album Id": "11111111-2222-4333-8444-555555555555", **more}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={300 * n}:duration=2",
+                    *[x for k, v in tags.items() for x in ("-metadata", f"{k}={v}")], str(path)], check=True)
+    return path
+
+
+def filed(eng) -> list[str]:
+    return sorted(r["lib_path"].removeprefix("Music/") for r in eng.cat.items("1"))
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_picard_ini_is_followed_without_asking(tmp_path: Path, monkeypatch):
+    ini = picard_ini(tmp_path / "Picard.ini")
+    monkeypatch.setattr(picard, "default_ini", lambda: ini if ini.exists() else None)
+    root = tmp_path / "Music"
+    write_type(root, MUSIC)
+
+    def open_it():
+        return Engine(Archive(root), log=lambda m: None, settings={"online_music": False})
+    eng = open_it()
+    one, two, three = (track(tmp_path / "in" / f"{n}.mp3", n) for n in (1, 2, 3))
+    s = eng.import_paths([one])
+    assert filed(eng) == ["The Band - (1990) Debut/01 - Song 1.mp3"] and s.moved == 0
+    before = eng.a.abs(eng.cat.items("1")[0]["lib_path"]).read_bytes()
+    # changed in Picard: everything follows when something is next added
+    picard_ini(ini, "%albumartist%/%album%/%title%")
+    eng.a.close()
+    eng = open_it()
+    assert filed(eng) == ["The Band - (1990) Debut/01 - Song 1.mp3"]            # not moved just by opening it
+    s = eng.import_paths([two])
+    assert s.moved == 1 and "Picard naming script" in s.text()
+    assert filed(eng) == ["The Band/Debut/Song 1.mp3", "The Band/Debut/Song 2.mp3"]
+    assert eng.a.abs(eng.cat.items("1")[0]["lib_path"]).read_bytes() == before      # moved, not changed
+    assert eng.import_paths([two]).moved == 0
+    # where there's no Picard, or its settings can't be understood, the collection's own copy is used
+    good = ini.read_text()
+    for broken in ("[setting]\nselected_file_naming_script_id=xyz\nfile_renaming_scripts=@Variant(\\0)\n", None):
+        ini.write_text(broken) if broken else ini.unlink()
+        assert eng.import_paths([three]).moved == 0
+    assert "The Band/Debut/Song 3.mp3" in filed(eng)
+    # your own choice for this collection is left alone
+    ini.write_text(good)
+    eng.forget_tagging()
+    assert eng.import_paths([one]).moved == 0 and filed(eng)[0] == "The Band/Debut (1990)/01 Song 1.mp3"
+    eng.import_tagging(ini)
+    assert filed(eng)[0] == "The Band/Debut/Song 1.mp3" and not eng.check()["problems"]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_presets_and_tags_only_scripts_use(tmp_path: Path, monkeypatch):
+    ini = tmp_path / "Picard.ini"
+    ini.write_text("[setting]\nshow_new_user_dialog=0\n")                       # nothing ever chosen: Picard's default
+    monkeypatch.setattr(picard, "default_ini", lambda: ini)
+    root = tmp_path / "Music"
+    write_type(root, MUSIC)
+    eng = Engine(Archive(root), log=lambda m: None, settings={"online_music": False})
+    eng.import_paths([track(tmp_path / "in" / "1.mp3", 1)])
+    assert filed(eng) == ["The Band/Debut/01 Song 1.mp3"]
+    # a guest on one track puts the artist in the name of all of them, as in Picard
+    eng.import_paths([track(tmp_path / "in" / "2.flac", 2, artist="A Guest", ARTISTSORT="Guest, A", TOTALDISCS="2", disc="1")])
+    assert filed(eng) == ["The Band/Debut/01 The Band - Song 1.mp3", "The Band/Debut/1-02 A Guest - Song 2.flac"]
+    picard_ini(ini, "%artistsort%/%title%")
+    eng.import_paths([track(tmp_path / "in" / "3.mp3", 3)])
+    assert filed(eng) == ["Guest, A/Song 2.flac", "The Band/Debut (1990)/Song 1.mp3", "The Band/Debut (1990)/Song 3.mp3"]      # these have no sort name
+    picard_ini(ini, "%albumartist%/%album%/CD $if2(%discnumber%,1)/%title%")
+    eng.import_paths([track(tmp_path / "in" / "4.mp3", 4, disc="2/2")])
+    assert filed(eng) == ["The Band/Debut/CD 1/Song 1.mp3", "The Band/Debut/CD 1/Song 2.flac", "The Band/Debut/CD 1/Song 3.mp3",
+                          "The Band/Debut/CD 2/Song 4.mp3"]
+    # a script which only names files, as for someone who has Picard rename but not move
+    picard_ini(ini, "$if($gt(%totaldiscs%,1),%discnumber%,)$num(%tracknumber%,2) %artist% - %title%")
+    eng.import_paths([track(tmp_path / "in" / "5.mp3", 5, album="", **{"MusicBrainz Album Id": ""}, disc="", track="")])
+    assert [p for p in filed(eng) if "Song 2" in p or "Song 4" in p] == [
+        "The Band/Debut (1990)/102 A Guest - Song 2.flac", "The Band/Debut (1990)/204 The Band - Song 4.mp3"]
+    eng.save()
+    eng.rebuild_from_files()
+    assert len(eng.cat.events()) == 1 and len(filed(eng)) == 5 and not eng.check()["problems"]

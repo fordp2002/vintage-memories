@@ -4,7 +4,9 @@
 # %APPDATA%\MusicBrainz\Picard.ini on Windows). Vintage Memories reads the settings that
 # matter for tagging and naming files, and your selected file naming script, and
 # keeps a copy with the collection (.archive-tagging.json in its top folder), so
-# the collection follows your Picard conventions wherever it goes.
+# the collection follows your Picard conventions wherever it goes. A music collection
+# follows Picard.ini by itself, and follows it again when it changes, unless you
+# chose another naming script for it or went back to Vintage Memories' own.
 #
 # Since Picard 2.7 the naming scripts are stored packed (Qt's @Variant format); that
 # is decoded here. If it can't be, export the script from Picard's naming script
@@ -33,6 +35,7 @@ SETTINGS = {
     "ascii_filenames": False,
     "replace_spaces_with_underscores": False,
     "replace_dir_separator": "_",
+    "win_compat_replacements": {},                  # what replaces each of "*:<>?| (Picard's own: _ for them all)
     "write_id3v23": False,
     "id3v23_join_with": "/",
     "write_id3v1": True,
@@ -59,6 +62,20 @@ OWN = dict(SETTINGS, write_id3v23=True, id3v23_join_with="; ", write_id3v1=False
 OWN_SCRIPT = ("$if2(%albumartist%,%artist%)/"
               "$if(%album%,%album%$if(%date%, \\($left(%date%,4)\\)),Loose tracks)/"
               "$if(%album%,$if($gt(%totaldiscs%,1),%discnumber%-)$if(%tracknumber%,$num(%tracknumber%,2) ))%title%")
+
+
+# The naming scripts built into Picard. When one of these is chosen, Picard.ini has only its id.
+PRESETS = {
+    "Preset 1": ("Preset 1: Default file naming script",
+                 "$if2(%albumartist%,%artist%)/$if(%albumartist%,%album%/,)"
+                 "$if($gt(%totaldiscs%,1),$if($gt(%totaldiscs%,9),$num(%discnumber%,2),%discnumber%)-,)"
+                 "$if($and(%albumartist%,%tracknumber%),$num(%tracknumber%,2) ,)$if(%_multiartist%,%artist% - ,)%title%"),
+    "Preset 2": ("Preset 2: [album artist]/[album]/[track #]. [title]",
+                 "%albumartist%/%album%/%tracknumber%. %title%"),
+    "Preset 3": ("Preset 3: [album artist]/[album]/[disc and track #] [artist] - [title]",
+                 "$if2(%albumartist%,%artist%)/$if(%albumartist%,%album%/,)$if($gt(%totaldiscs%,1),%discnumber%-,)"
+                 "$if($and(%albumartist%,%tracknumber%),$num(%tracknumber%,2) ,)$if(%_multiartist%,%artist% - ,)%title%"),
+}
 
 
 def default_ini() -> Path | None:
@@ -126,8 +143,8 @@ def _variant_bytes(value: str) -> bytes:
 class _Stream:
     """Just enough of Qt's QDataStream to read Picard's stored dictionaries, lists and strings."""
 
-    def __init__(self, data: bytes):
-        self.d, self.p = data, 0
+    def __init__(self, data: bytes, null_flags: bool = False):
+        self.d, self.p, self.null_flags = data, 0, null_flags
 
     def take(self, n: int) -> bytes:
         if self.p + n > len(self.d):
@@ -145,7 +162,8 @@ class _Stream:
 
     def variant(self):
         t = self.u32()
-        self.take(1)                                    # "is null" flag
+        if self.null_flags:
+            self.take(1)                                # "is null"
         if t == 1:
             return bool(self.take(1)[0])
         if t in (2, 3):
@@ -178,10 +196,15 @@ class _Stream:
 
 def decode_variant(value: str):
     """Decode a QSettings @Variant(...) value (None if it can't be)."""
-    try:
-        return _Stream(_variant_bytes(value)).variant()
-    except Exception:
-        return None
+    for null_flags in (False, True):                    # QSettings writes none, whatever Qt's version; other ways do
+        try:
+            s = _Stream(_variant_bytes(value), null_flags)
+            v = s.variant()
+            if s.p == len(s.d):
+                return v
+        except Exception:
+            pass
+    return None
 
 
 def read_ini(path: Path) -> dict:
@@ -195,6 +218,8 @@ def read_ini(path: Path) -> dict:
         return out
     for key, raw in cp.items("setting"):
         raw = raw.strip()
+        if raw.startswith('"@') and raw.endswith('"'):
+            raw = raw[1:-1]                             # QSettings puts quotes round one with a , or ; in it
         if raw.startswith("@Variant(") or raw.startswith("@ByteArray("):
             v = decode_variant(raw) if raw.startswith("@Variant(") else None
             if v is not None:
@@ -265,6 +290,9 @@ def preferences_from_ini(path: Path) -> tuple[dict, list[str]]:
                 v = int(v)
             except (TypeError, ValueError):
                 continue
+        elif isinstance(default, dict):
+            if not isinstance(v, dict):
+                continue
         elif key == "preserved_tags":
             v = v if isinstance(v, list) else [x.strip() for x in re.split(r"[,\n]", str(v)) if x.strip()]
         prefs[key] = v
@@ -276,6 +304,10 @@ def preferences_from_ini(path: Path) -> tuple[dict, list[str]]:
         script = {"title": entry.get("title", "Picard naming script"), "script": entry.get("script", "")}
     elif s.get("file_naming_format"):
         script = {"title": "Picard naming script", "script": s["file_naming_format"]}
+    elif chosen in PRESETS:
+        script = dict(zip(("title", "script"), PRESETS[chosen]))
+    elif not chosen and not scripts:
+        script = dict(zip(("title", "script"), PRESETS["Preset 1"]))        # never chosen: Picard's default
     elif chosen:
         notes.append(f"Your selected Picard naming script ({chosen}) couldn't be read from Picard.ini. "
                      "In Picard, open the file naming script editor and use Export, then import that file here.")
@@ -311,6 +343,34 @@ def set_collection_naming(root: Path, kind: str, script: str | None, origin: str
         naming.pop(kind, None)
     prefs["collection_naming"] = naming
     save(root, prefs, source or "Vintage Memories", origin)
+
+
+def dont_follow(root: Path) -> None:
+    """Vintage Memories' own conventions, even though there is a Picard.ini."""
+    data = {"source": "Vintage Memories", "follow_picard": False, "preferences": {},
+            "note": "This collection doesn't follow MusicBrainz Picard's settings."}
+    (Path(root) / PREFS_FILE).write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def to_follow(root: Path) -> tuple[Path | None, str]:
+    """(the Picard.ini a collection should be brought into line with, or None if it is already, or shouldn't
+    be; what's wrong with Picard.ini, if something is)."""
+    ini = default_ini()
+    if not ini:
+        return None, ""                             # not on this computer: the collection's own copy is used
+    try:
+        data = json.loads((Path(root) / PREFS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if data.get("follow_picard") is False or data.get("imported_from") not in (None, "", str(ini)):
+        return None, ""                             # you chose something else for this collection
+    try:
+        prefs, notes = preferences_from_ini(ini)
+    except (OSError, ValueError, configparser.Error) as e:
+        return None, f"Picard's settings couldn't be read ({e}), so files are named as before."
+    if "naming" not in prefs:
+        return None, " ".join(notes)
+    return (None if prefs == data.get("preferences") else ini), ""
 
 
 def load(root: Path) -> dict:

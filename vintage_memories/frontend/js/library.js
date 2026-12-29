@@ -51,7 +51,7 @@ VM.library = (function ()
 		}
 		if (lib.held)
 		{
-			todo.push(row("held", "To decide", lib.held));
+			todo.push(row("held", lib.held_name === "Needs Tagging" ? "Needs tagging" : "To decide", lib.held));
 		}
 		if (lib.look)
 		{

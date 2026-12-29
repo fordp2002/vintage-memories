@@ -403,6 +403,61 @@ def test_adding_folders(page, tmp_path):
     assert len(page.get(f"items?view=event:{ev}")["items"]) == 4
 
 
+def test_taking_a_sample(page, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    drive = tmp_path / "Old Drive"
+    drive.mkdir()
+    for n in range(9):
+        (drive / f"tune{n}.sid").write_bytes(b"%d" % n)
+    before = page.get("status")["revision"], page.get("library")["total"]
+    page.post("sample", 400)
+    for few in (0, 101, "5", True):
+        page.post("sample", 400, paths=[str(drive)], few=few)
+    page.post("sample", paths=[str(drive)], few=2)
+    job = _job_done(page)
+    assert job["what"] == "sample" and job["state"] == "done" and "copied 2 of them" in job["result"]["text"], job
+    out = tmp_path / "home" / "Vintage Memories tests" / "Old Drive sample"
+    assert len(list((out / "Files" / "Old Drive").iterdir())) == 2 and str(out) in job["result"]["notes"][0]
+    assert (page.get("status")["revision"], page.get("library")["total"]) == before      # the archive isn't touched
+    page.post("sample", paths=[str(drive)])                                              # another beside it
+    assert _job_done(page)["state"] == "done" and out.with_name("Old Drive sample (2)").is_dir()
+
+
+def test_looking_for_what_is_not_kept(page, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    drive = tmp_path / "Old Drive"
+    drive.mkdir()
+    (drive / "new.txt").write_text("something new")
+    before = page.get("status")["revision"], page.get("library")["total"]
+    page.post("compare", 400)
+    page.post("compare", paths=[str(drive)])
+    job = _job_done(page)
+    assert job["what"] == "compare" and job["state"] == "done" and "1 new" in job["result"]["text"], job
+    assert len(list((tmp_path / "home" / "Vintage Memories reports").glob("Old Drive *.txt"))) == 1
+    assert (page.get("status")["revision"], page.get("library")["total"]) == before
+
+
+def test_filing_what_you_have_tagged(page, tmp_path):
+    from test_collections import midi
+    from test_needs_tagging import TAGS, tagged
+    from vintage_memories.collection import write_type
+    page.post("tagged", 400)                                                  # a family archive isn't filed by tags
+    root = tmp_path / "MIDI"
+    write_type(root, "midi")
+    page.post("archive/open", path=str(root))
+    f = tmp_path / "in" / "a.mid"
+    f.parent.mkdir()
+    f.write_bytes(midi(True, "Choir"))
+    page.post("add", paths=[str(f)])
+    assert "Needs Tagging" in _job_done(page)["result"]["text"]
+    lib, held = page.get("library"), page.get("items?view=held")
+    assert (lib["held"], lib["held_name"], held["title"]) == (1, "Needs Tagging", "Needs Tagging")
+    (root / "Needs Tagging" / "in" / "a.mid").write_bytes(tagged(midi(True, "Choir"), **TAGS))
+    page.post("tagged")
+    assert _job_done(page)["result"]["text"] == "1 filed by their tags. 0 still to tag."
+    assert page.get("library")["held"] == 0 and page.get("items?view=all")["items"][0]["title"] == "Flying"
+
+
 def test_no_changes_while_adding(page):
     s = page.server.session
     s.job = {"what": "facebook", "state": "working", "done": 1, "total": 9, "text": "", "stop": False, "result": None}

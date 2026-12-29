@@ -35,8 +35,22 @@ TAG_MAP = {
     "musicbrainz_artistid": "mb_artist", "musicbrainz artist id": "mb_artist",
     "musicbrainz_albumartistid": "mb_album_artist", "musicbrainz album artist id": "mb_album_artist",
     "musicbrainz_releasegroupid": "mb_release_group", "musicbrainz release group id": "mb_release_group",
-    "acoustid_id": "acoustid", "acoustid id": "acoustid",
+    "acoustid_id": "acoustid", "acoustid id": "acoustid", "tdor": "original_date", "originalreleasetime": "original_date",
 }
+# The other tags Picard writes, under each format's name for them: naming scripts may use them. Kept as "file_tags",
+# under Picard's own names.
+SCRIPT_TAGS = {name: k for k, names in {
+    "artistsort": "artist-sort sort_artist artistsortorder tsop", "albumsort": "album-sort sort_album albumsortorder tsoa",
+    "albumartistsort": "sort_album_artist albumartistsortorder album-artist-sort tso2",
+    "titlesort": "title-sort sort_name titlesortorder tsot", "composersort": "sort_composer composersortorder tsoc",
+    "originalyear": "originalreleaseyear", "media": "tmed", "discsubtitle": "tsst setsubtitle", "isrc": "tsrc",
+    "releasestatus": "musicbrainz_album_status", "releasetype": "musicbrainz_album_type",
+    "releasecountry": "musicbrainz_album_release_country", "catalognumber": "catalogno", "barcode": "", "asin": "",
+    "script": "", "artists": "", "conductor": "tpe3", "lyricist": "text writer", "arranger": "", "work": "",
+    "grouping": "tit1 contentgroupdescription", "movement": "", "movementnumber": "", "mood": "tmoo", "bpm": "tbpm beatsperminute",
+    "remixer": "tpe4 modifiedby", "key": "tkey initialkey", "copyright": "tcop",
+}.items() for name in [k, *names.split()]}
+SEVERAL = {"releasetype", "artists", "isrc", "catalognumber"}       # may hold more than one value
 VARIOUS = "Various Artists"
 
 
@@ -60,22 +74,47 @@ def _number(v) -> tuple[int | None, int | None]:
     return int(m.group(1)), int(m.group(2)) if m.group(2) else None
 
 
+def recording_id(path: Path) -> str | None:
+    """The MusicBrainz recording id in an ID3 tag. Picard writes it as a "unique file identifier", which
+    ffprobe doesn't show."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(10)
+            if head[:3] != b"ID3" or len(head) < 10:
+                return None
+            size = head[6] << 21 | head[7] << 14 | head[8] << 7 | head[9]
+            m = re.search(rb"http://musicbrainz\.org\0([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", f.read(size))
+    except OSError:
+        return None
+    return m.group(1).decode() if m else None
+
+
 def read(path: Path) -> dict:
     """What a music file says about itself, plus its length and quality."""
     info = probe(path)
     fmt = info.get("format", {})
-    raw = {}
+    raw, more, totals = {}, {}, {}
     for src in [fmt.get("tags", {})] + [s.get("tags", {}) for s in info.get("streams", [])
                                          if s.get("codec_type") == "audio"]:
         for k, v in (src or {}).items():
-            key = TAG_MAP.get(k.strip().lower())
+            name = k.strip().lower().removeprefix("wm/").replace("musicbrainz/", "musicbrainz ")               # WMA
+            key = TAG_MAP.get(name)
+            extra = SCRIPT_TAGS.get(name.replace(" ", "_"))
+            if extra and v and extra not in more:
+                more[extra] = [x.strip() for x in str(v).split(";") if x.strip()] if extra in SEVERAL and ";" in str(v) else str(v).strip()
+            if name in ("totaldiscs", "disctotal", "totaltracks", "tracktotal"):                               # FLAC, Ogg
+                totals["discs" if "disc" in name else "tracks"] = _number(v)[0]
             if key and v and key not in raw:
                 raw[key] = str(v).strip()
     audio = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
     a = audio[0] if audio else {}
     out: dict = {k: v for k, v in raw.items() if k not in ("track", "disc")}
+    out.setdefault("mb_recording", recording_id(path))
     out["track"], out["tracks"] = _number(raw.get("track"))
     out["disc"], out["discs"] = _number(raw.get("disc"))
+    for k, n in totals.items():
+        out[k] = out[k] or n
+    out["file_tags"] = more or None
     m = re.search(r"(1[89]\d\d|20\d\d)", raw.get("original_date") or raw.get("date") or "")
     out["year"] = int(m.group(1)) if m else None
     try:
@@ -188,6 +227,7 @@ def picard_metadata(media: dict, album: dict | None, album_name: str | None, tra
             m["_multiartist"] = "1"
     else:
         m["date"] = media.get("date") or (str(media["year"]) if media.get("year") else None)
+        m["originaldate"] = media.get("original_date")
         m["genre"] = media.get("genre")
     if media.get("track"):
         m["tracknumber"] = str(media["track"])
@@ -196,6 +236,8 @@ def picard_metadata(media: dict, album: dict | None, album_name: str | None, tra
             m["totaltracks"] = str(total)
     if media.get("disc"):
         m["discnumber"] = str(media["disc"])
+    for k, v in (media.get("file_tags") or {}).items():
+        m[k] = m.get(k) or v                    # what the archive knows (a release you looked up, say) comes first
     m["totaldiscs"] = str(media.get("discs") or 1) if media.get("disc") else None
     return {k: v for k, v in m.items() if v not in (None, "", [])}
 

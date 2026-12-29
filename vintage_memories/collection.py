@@ -58,8 +58,10 @@ COLLECTIONS: dict[str, CollectionType] = {c.key: c for c in [
     CollectionType(
         "midi", "MIDI files", "MIDI", {".mid", ".midi", ".rmi", ".kar", ".smf"},
         formats.midi_about, formats.midi_content,
-        "$if(%author%,%author%,$firstalphachar($if2(%title%,%_filename%)))/$if2(%title%,%_filename%)",
-        creator="Arranged by", group_by=("author", "standard"),
+        # by artist and album, as music is; untagged ones you've confirmed go by their first letter
+        "$if(%author%,%author%/$if(%album%,%album%/,),$if(%album%,%album%/,"
+        "$firstalphachar($if2(%title%,%_filename%))/))$if(%track%,$num(%track%,2) ,)$if2(%title%,%_filename%)",
+        creator="Artist", group_by=("author", "standard"),
         lists="CSV lists with an md5 column, e.g. from the Lakh MIDI Dataset or MetaMIDI",
         sources=["Lakh MIDI Dataset (files named by their MD5)", "MetaMIDI Dataset", "Geocities MIDI collection",
                  "BitMidi", "VGMusic.com (game music sequences)", "Classical Archives / Kunst der Fuge / Mutopia"]),
@@ -107,6 +109,25 @@ COLLECTIONS: dict[str, CollectionType] = {c.key: c for c in [
 ]}
 
 TYPES = {FAMILY: "Family archive", MUSIC: "Music collection", **{k: v.label for k, v in COLLECTIONS.items()}}
+
+
+# Kinds whose owners tag their files. What isn't tagged waits in Needs Tagging, for you to tag with your own
+# program: Vintage Memories files things by their tags, but doesn't make tags up.
+TAGGED = {MUSIC, "midi"}
+
+
+def lacks(kind: str, media: dict) -> list[str]:
+    """What a file still needs to be tagged as its owner tags them ([]: nothing). Music: as MusicBrainz
+    Picard does. MIDI: as miditagger does, in the file's RIFF INFO (a piano roll may have only its maker,
+    as the album); the names of a MIDI file's tracks aren't tags."""
+    out = [k for k in ("title",) if not media.get(k)]
+    if kind == MUSIC:
+        out += [k for k in ("artist",) if not media.get(k)]
+        if not (media.get("mb_release") or media.get("mb_recording")):
+            out.append("MusicBrainz ids")
+    elif kind == "midi" and not media.get("tagged"):
+        out = ["title", "artist"]
+    return out + (["repair"] if media.get("damaged") else [])
 
 
 def is_collection(kind: str) -> bool:

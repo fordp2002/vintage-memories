@@ -2064,7 +2064,7 @@ class App:
         mus = tk.BooleanVar(value=bool(self.cfg.get("online_music", True)))
         ttk.Checkbutton(d.body, text="Music: look albums up on MusicBrainz and fetch covers (free)",
                         variable=mus).pack(anchor=tk.W)
-        wt = tk.BooleanVar(value=bool(self.cfg.get("write_tags", True)))
+        wt = tk.BooleanVar(value=bool(self.cfg.get("write_tags", False)))
         ttk.Checkbutton(d.body, text="Music: write corrected details into the music files themselves\n"
                                      "(checked every time: the music itself is never changed)", variable=wt).pack(
             anchor=tk.W, pady=(4, 0))

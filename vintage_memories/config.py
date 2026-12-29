@@ -54,6 +54,16 @@ def remember_facebook_map(cfg: dict, on: bool) -> None:
     cfg.setdefault("facebook", {})["map"] = bool(on)
 
 
+def archives(cfg: dict, also: str | Path | None = None) -> list[Path]:
+    """Every archive and collection of yours that's known about and there now: the ones opened lately."""
+    out: list[Path] = []
+    for r in [also, cfg.get("archive_root"), *cfg.get("recent", [])]:
+        p = Path(r).expanduser().resolve() if r else None
+        if p and p.is_dir() and p not in out:
+            out.append(p)
+    return out
+
+
 RAW_PAIRS = ("both", "jpeg", "raw")
 
 
@@ -67,7 +77,7 @@ def engine_settings(cfg: dict) -> dict:
     """The settings the engine works with, from the saved ones (the window and the command line share these)."""
     from .collection import FAMILY, read_type
     return {"me": cfg.get("me", []), "online_places": bool(cfg.get("online_places", False)),
-            "online_music": bool(cfg.get("online_music", True)), "write_tags": bool(cfg.get("write_tags", True)),
+            "online_music": bool(cfg.get("online_music", True)), "write_tags": bool(cfg.get("write_tags", False)),
             "acoustid_key": cfg.get("acoustid_key", ""),
             "projects": bool(cfg.get("projects", True)), "project_history": bool(cfg.get("project_history", True)),
             "video": dict(cfg.get("video", {})),

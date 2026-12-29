@@ -78,6 +78,7 @@ VM.app = (function ()
 		$("view-count").textContent = data.groups ? VM.ui.count(n, "suggestion") : VM.ui.count(n, "item");
 		$("view-note").textContent = data.note;
 		$("view-note").hidden = !data.note;
+		$("tagged").hidden = view !== "held" || (library || {}).held_name !== "Needs Tagging";
 		controls();
 		VM.grid.render(data, { keep: keep, newest: newest[orderKey()], by: groupBy() });
 		VM.library.mark(view);
@@ -291,6 +292,16 @@ VM.app = (function ()
 	$("btn-look").addEventListener("click", function ()
 	{
 		show("look");
+	});
+	$("tagged").addEventListener("click", function ()
+	{
+		VM.api.post("tagged", {}).then(function ()
+		{
+			VM.job.follow("tagged");
+		}, function (e)
+		{
+			VM.ui.toast(e.message, true);
+		});
 	});
 	$("btn-dupes").addEventListener("click", function ()
 	{

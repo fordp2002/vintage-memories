@@ -165,7 +165,7 @@ def test_midi_collection_duplicates_and_discards(tmp_path: Path):
     assert it["title"] == "Moonlight Sonata"
     lib = eng.a.abs(it["lib_path"])
     assert lib.read_bytes() == midi(True, "Moonlight Sonata")              # kept exactly as it was
-    assert it["lib_path"] == "To Decide/offered/moonlight.mid"             # not known to be commercial: held
+    assert it["lib_path"] == "Needs Tagging/offered/moonlight.mid"         # a track's name isn't a tag: held
     eng.confirm_commercial([it["id"]])
     it = eng.cat.item(it["id"])
     assert eng.a.abs(it["lib_path"]).relative_to(eng.a.root).parts[:2] == ("MIDI", "M")

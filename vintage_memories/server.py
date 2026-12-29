@@ -29,8 +29,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ENGINE_NAME, ENGINE_VERSION, config, facebook, posts, rawpreview, views
-from .collection import FILE as TYPE_FILE, TYPES, read_type
+from . import ENGINE_NAME, ENGINE_VERSION, compare, config, facebook, posts, rawpreview, sample, views
+from .collection import FILE as TYPE_FILE, TAGGED, TYPES, read_type
 from .dates import parse_user_date
 from .engine import Engine
 from .kinds import CHOOSABLE, RAW_PHOTOS
@@ -98,8 +98,9 @@ class Session:
     def busy(self) -> bool:
         return bool(self.job and self.job["state"] == "working")
 
-    def start_job(self, what: str, fn) -> None:
-        """Run fn(engine, progress, stopping) as a change to the archive, in the background."""
+    def start_job(self, what: str, fn, changes: bool = True) -> None:
+        """Run fn(engine, progress, stopping) in the background: as a change to the archive, unless it
+        doesn't change it."""
         if self.busy():
             raise Refused("Something is still being added. Wait for it to finish, or stop it.")
         job = {"what": what, "state": "working", "done": 0, "total": 0, "text": "", "stop": False, "result": None}
@@ -110,7 +111,10 @@ class Session:
 
         def run():
             try:
-                job["result"] = self.change(lambda eng: fn(eng, progress, lambda: job["stop"]))
+                if changes:
+                    job["result"] = self.change(lambda eng: fn(eng, progress, lambda: job["stop"]))
+                else:
+                    job["result"] = fn(self.engine, progress, lambda: job["stop"])
                 job["state"] = "stopped" if job["stop"] else "done"
             except Exception as e:
                 job["state"], job["text"] = "failed", f"That didn't finish: {e}"
@@ -425,6 +429,58 @@ def add_things(s: Session, body: dict) -> dict:
     return {}
 
 
+def compare_drive(s: Session, body: dict) -> dict:
+    """Report what's in these folders that none of your archives has. Nothing is changed or added."""
+    paths = _paths(body, "Choose the folders to look at first.")
+    archives = config.archives(s.cfg, s.engine.a.root)
+    for p in (p.resolve() for p in paths):
+        for a in archives:
+            if p == a or a in p.parents:
+                raise Refused(f"{p} is in one of your archives ({a.name}) already.")
+
+    def work(_eng, progress, stopping):
+        r = compare.look(paths, archives, progress=progress, cancel=stopping)
+        return {"text": r.text(), "added": 0, "problems": r.problems[:50], "more_problems": max(0, len(r.problems) - 50),
+                "notes": ["Compared with " + (", ".join(a[0] for a in r.archives) or "no archives") + ".",
+                          f"The report, with every new file listed, is {r.path}"], "event": None}
+    s.start_job("compare", work, changes=False)
+    return {}
+
+
+def take_sample(s: Session, body: dict) -> dict:
+    """Copy a few of each type of file to a small folder of its own, to test with. The archive isn't touched."""
+    paths = _paths(body, "Choose the folders to take a sample of first.")
+    few = body.get("few", sample.FEW)
+    if type(few) is not int or not 1 <= few <= sample.MOST_FEW:
+        raise Refused(f"Choose how many of each type to copy, from 1 to {sample.MOST_FEW}.")
+    dest = sample.default_dest(paths)
+    try:
+        sample.check_dest(paths, dest)
+    except ValueError as e:
+        raise Refused(str(e))
+
+    def work(_eng, progress, stopping):
+        r = sample.take(paths, dest, few, progress=progress, cancel=stopping)
+        return {"text": r.text(), "added": 0, "problems": r.problems[:50], "more_problems": max(0, len(r.problems) - 50),
+                "notes": [f"The report of everything there is {r.dest / 'Sample report.txt'}",
+                          f"To try the sample, open a trial archive and add {r.folder}"], "event": None}
+    s.start_job("sample", work, changes=False)
+    return {}
+
+
+def take_tagged(s: Session, body: dict) -> dict:
+    """File what's been tagged with another program, in Needs Tagging or elsewhere in the collection."""
+    def work(eng, progress, stopping):
+        r = eng.take_tagged(progress, stopping)
+        left = len(eng.held())
+        return {"text": f"{r.retagged} filed by their tags. {left} still to tag.", "added": 0,
+                "problems": r.problems[:50], "more_problems": max(0, len(r.problems) - 50), "notes": [], "event": None}
+    if s.engine.a.kind not in TAGGED:
+        raise Refused("Only music and MIDI collections are filed by their tags.")
+    s.start_job("tagged", work)
+    return {}
+
+
 def look_at_facebook(s: Session, body: dict) -> dict:
     """What a Facebook download holds, and what was chosen last time."""
     paths = _paths(body)
@@ -691,6 +747,12 @@ class Handler(BaseHTTPRequestHandler):
             return s.change(lambda eng: CHANGES[what](eng, body))
         if what == "add":
             return add_things(s, body)
+        if what == "compare":
+            return compare_drive(s, body)
+        if what == "sample":
+            return take_sample(s, body)
+        if what == "tagged":
+            return take_tagged(s, body)
         if what == "facebook/look":
             return look_at_facebook(s, body)
         if what == "facebook/keep":

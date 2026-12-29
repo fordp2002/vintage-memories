@@ -81,11 +81,11 @@ def test_music_added_and_organised(eng, crate):
     s = eng.import_paths([crate])
     assert s.added == 7 and s.converted == 0 and s.skipped == 1           # notes.txt left out
     root = eng.a.root
-    # nothing confirms these are commercial recordings yet, so nothing is assumed: they wait in To Decide,
+    # they aren't tagged as Picard does it, and nothing is assumed: they wait in Needs Tagging,
     # in the folders they came from, under their own names, untouched, and stay off the collection pages
     held = files_in(root)
-    assert "To Decide/Some Band - First Album/01 Opening.mp3" in held
-    assert "To Decide/Some Band - First Album/cover.jpg" in held
+    assert "Needs Tagging/Some Band - First Album/01 Opening.mp3" in held
+    assert "Needs Tagging/Some Band - First Album/cover.jpg" in held
     assert not any(f.startswith("Music/") for f in held)
     assert len(eng.held()) == 7
     assert "First Album" not in eng.build_pages().read_text()
@@ -94,7 +94,7 @@ def test_music_added_and_organised(eng, crate):
     eng.confirm_commercial([r["id"] for r in eng.held()])
     assert not eng.held()
     files = files_in(root)
-    assert not any(f.startswith("To Decide/") for f in files)
+    assert not any(f.startswith("Needs Tagging/") for f in files)
     assert "Music/Some Band/First Album (1984)/01 Opening.mp3" in files
     assert "Music/Some Band/First Album (1984)/03 Goodnight.mp3" in files
     assert "Music/The Other Lot/Second Thoughts (1991)/02 Song 2.flac" in files
@@ -274,7 +274,7 @@ def test_family_connections(eng, crate, tmp_path):
 
 def test_review_choices_for_held_music(crate, tmp_path):
     """At the end of adding, each folder nobody has confirmed as commercial gets a question; the default,
-    deciding later, leaves it in To Decide."""
+    deciding later, leaves it in Needs Tagging."""
     from vintage_memories.collection import write_type
     family = tmp_path / "Family Archive"
     write_type(family, "family")

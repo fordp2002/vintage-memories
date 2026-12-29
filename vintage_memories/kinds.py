@@ -65,6 +65,11 @@ def is_junk(path: Path) -> bool:
     return n in JUNK_NAMES or n.startswith("._") or n.startswith("~$")
 
 
+def is_cover(path: Path) -> bool:
+    """folder.jpg: clutter beside photos, but beside music it's the album's cover."""
+    return path.name.lower() == "folder.jpg"
+
+
 def looks_like_mbox(path: Path) -> bool:
     try:
         with open(path, "rb") as f:

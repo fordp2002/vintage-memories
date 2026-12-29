@@ -6,6 +6,12 @@
  * Adding folders and files: everything in a folder is added, its folders too.
  * Optionally all into one event. The adding is followed in job.js.
  *
+ * Or just look: a report of what's there that none of your archives has yet
+ * (compare.py), before or after adding a drive.
+ *
+ * Or just a test: a few of each type of file are copied to a small folder of their
+ * own (sample.py), and nothing goes into the archive.
+ *
  * In the program's own window the folders and files are chosen in the usual way;
  * a web page can't be told where things are on your computer, so in a browser
  * they're typed (or pasted) instead.
@@ -154,6 +160,11 @@ VM.add = (function ()
 					return;
 				}
 			}
+			if (!adding.checked)
+			{
+				instead();
+				return;
+			}
 			const body = { paths: chosen.slice() };
 			if (lib.family)
 			{
@@ -202,15 +213,78 @@ VM.add = (function ()
 		]);
 		pairs.value = (VM.app.archive() || {}).raw_pairs || "both";
 
+		// just looking, or just a test: what would go into the archive doesn't apply
+		const adding = el("input", { type: "radio", name: "add-how", id: "add-now" });
+		const looking = el("input", { type: "radio", name: "add-how", id: "add-compare" });
+		const test = el("input", { type: "radio", name: "add-how", id: "add-test" });
+		adding.checked = true;
+		const few = el("input", { type: "number", id: "add-few", min: "1", max: "100", value: "5" });
+		const fewField = VM.ui.field("How many of each type", few);
+		fewField.hidden = true;
+		const pickField = lib.family ? VM.ui.field("Put all of them in one event?", pick) : null;
+		const pairsField = lib.family ? VM.ui.field("Photos stored both as RAW and JPEG", pairs) : null;
+		function chose()
+		{
+			fewField.hidden = !test.checked;
+			[pickField, pairsField].forEach(function (f)
+			{
+				if (f)
+				{
+					f.hidden = !adding.checked;
+				}
+			});
+			nameField.hidden = !adding.checked || pick.value !== NEW;
+			add.textContent = test.checked ? "Copy a sample" : looking.checked ? "Look" : "Add";
+		}
+		[adding, looking, test].forEach(function (b)
+		{
+			b.addEventListener("change", chose);
+		});
+
+		function choice(input, title, hint)
+		{
+			return el("label", { class: "choice", for: input.id },
+			[
+				input,
+				el("span", { class: "what" }, [el("span", { class: "name", text: title }), el("span", { class: "hint", text: hint })])
+			]);
+		}
+
+		function instead()
+		{
+			const what = looking.checked ? "compare" : "sample";
+			const body = { paths: chosen.slice() };
+			if (what === "sample")
+			{
+				body.few = Number(few.value);
+			}
+			add.disabled = true;
+			VM.api.post(what, body).then(function ()
+			{
+				VM.job.follow(what);
+			}, function (e)
+			{
+				add.disabled = false;
+				VM.ui.toast(e.message, true);
+			});
+		}
+
 		show(
 		[
 			el("h2", { id: "add-title", text: "Add to the archive" }),
 			el("p", { text: "Choose folders, and everything in them is added, the folders inside them too. Or choose files." }),
 			el("p", { class: "hint", text: "Your own files aren\u2019t changed or moved: the archive keeps its own copies. Things already in the archive, and things you\u2019ve discarded, aren\u2019t added again." }),
 			...where,
-			lib.family ? VM.ui.field("Put all of them in one event?", pick) : null,
+			el("div", { class: "choices" },
+			[
+				choice(adding, "Add them", "What\u2019s new is copied into this archive."),
+				choice(looking, "Just look: what\u2019s there that I don\u2019t have yet?", "Compares everything with all the archives you\u2019ve opened lately, and writes a report (in Vintage Memories reports, in your home folder). Nothing is added. A big drive can take an hour or more."),
+				choice(test, "Just a test: copy a few of each type of file", "They go in a small folder of their own (in Vintage Memories tests, in your home folder), with a report of everything there. Nothing is added to this archive.")
+			]),
+			fewField,
+			pickField,
 			nameField,
-			lib.family ? VM.ui.field("Photos stored both as RAW and JPEG", pairs) : null,
+			pairsField,
 			lib.family ? el("div", { class: "row" }, [el("button", { type: "button", class: "btn", text: "From a Facebook download…", onclick: function ()
 			{
 				close();

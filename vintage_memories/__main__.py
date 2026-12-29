@@ -3,6 +3,9 @@
 #   python3 -m vintage_memories                                  the window
 #   python3 -m vintage_memories app [--browser]                   the new window (being built: look and edit)
 #   python3 -m vintage_memories add FILES/FOLDERS [--event NAME]  add things from the command line
+#   python3 -m vintage_memories compare FOLDERS                   what's on a drive that you don't have yet
+#   python3 -m vintage_memories sample FOLDERS [--to FOLDER]      copy a few of each type of file, to test with
+#   python3 -m vintage_memories tagged                            file what you've tagged in Needs Tagging
 #   python3 -m vintage_memories email MAILBOX [--search WORDS]    keep matching emails
 #   python3 -m vintage_memories facebook ZIPS [--only KINDS]      keep posts and photos from a Facebook download
 #   python3 -m vintage_memories pages                             rebuild the family pages
@@ -39,6 +42,21 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--event", help="put everything added into this event (created if new)")
     p.add_argument("--ask", action="store_true", help="at the end, go through anything with options "
                                                       "(otherwise the first option, already done, stands)")
+    p = sub.add_parser("compare", help="report what's on a drive that isn't in any of your archives yet (the drive "
+                                       "and the archives are only read)")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--with", dest="archives", nargs="+", metavar="ARCHIVE",
+                   help="the archives to compare it with (default: all those you've opened lately)")
+    p.add_argument("--to", help="where to write the report (default: in ~/Vintage Memories reports)")
+    p = sub.add_parser("sample", help="copy a few of each type of file from a drive to a small folder, to test "
+                                         "with, and report what the drive holds (the drive is only read)")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--to", help="new folder for the sample (default: ~/Vintage Memories tests/<name> sample)")
+    p.add_argument("--few", type=int, default=5, help="how many of each type (default 5)")
+    p.add_argument("--max-mb", type=int, default=200, help="leave out files bigger than this (default 200)")
+    p.add_argument("--max-gb", type=float, default=4, help="stop when the sample is this big (default 4)")
+    sub.add_parser("tagged", help="music and MIDI collections: file what you've tagged, in Needs Tagging or "
+                                  "elsewhere in the collection, with your own program")
     p = sub.add_parser("email", help="keep emails from a mailbox file")
     p.add_argument("mailbox")
     p.add_argument("--search", default="", help="only messages whose sender, recipient or subject contain this")
@@ -117,11 +135,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Made a new {TYPES[args.type]} archive at {r}")
         return 0
 
+    if args.cmd == "sample":
+        return _sample(args)
+    if args.cmd == "compare":
+        return _compare(args, cfg)
+
     from .emails import list_messages
     from .engine import Engine
     from .library import Archive
 
     eng = Engine(Archive(Path(root)), settings=config.engine_settings(cfg))
+    if eng.a.kind == "midi" and args.cmd in ("add", "tagged", "check"):
+        from . import formats
+        try:
+            formats.miditagger()
+        except formats.NeedsMiditagger as e:
+            sys.exit(str(e))
     if args.cmd == "add":
         ev = None
         if args.event:
@@ -144,6 +173,13 @@ def main(argv: list[str] | None = None) -> int:
         elif s.choices:
             print(f"{len(s.choices)} thing(s) had options; the usual one was done. "
                   "Add with --ask to choose (or use the window).")
+        eng.build_pages()
+        return 0
+    if args.cmd == "tagged":
+        s = eng.take_tagged()                       # says what it did
+        for prob in s.problems:
+            print("Note:", prob)
+        print(f"{len(eng.held())} still to tag, in {eng.a.root / eng.a.held_in}")
         eng.build_pages()
         return 0
     if args.cmd == "email":
@@ -285,6 +321,46 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"All {r['checked']} items are present and undamaged.")
         return 0
+    return 0
+
+
+def _sample(args) -> int:
+    from . import sample
+    paths = [Path(p).expanduser() for p in args.paths]
+    missing = [p for p in paths if not p.exists()]
+    if missing:
+        print(f"Not found: {missing[0]}")
+        return 1
+    if not 1 <= args.few <= sample.MOST_FEW:
+        print(f"--few is from 1 to {sample.MOST_FEW}.")
+        return 1
+    try:
+        r = sample.take(paths, Path(args.to) if args.to else None, args.few, args.max_mb * 1000 ** 2,
+                        int(args.max_gb * 1000 ** 3))
+    except ValueError as e:
+        print(e)
+        return 1
+    print(r.text())
+    if r.problems:
+        print(f"{len(r.problems)} thing(s) couldn't be read: they're listed in the report.")
+    print(f"Report: {r.dest / 'Sample report.txt'}\nTo try it, add this to a new archive: {r.folder}")
+    return 0
+
+
+def _compare(args, cfg: dict) -> int:
+    from . import compare, formats
+    archives = [Path(a).expanduser() for a in args.archives] if args.archives else config.archives(cfg, args.archive)
+    missing = [p for p in [Path(p).expanduser() for p in args.paths] + archives if not p.exists()]
+    if missing:
+        print(f"Not found: {missing[0]}")
+        return 1
+    try:
+        r = compare.look([Path(p) for p in args.paths], archives, report_to=Path(args.to) if args.to else None)
+    except (ValueError, formats.NeedsMiditagger) as e:
+        print(e)
+        return 1
+    print("Compared with: " + (", ".join(a[0] for a in r.archives) or "no archives"))
+    print(f"{r.text()}\nReport: {r.path}")
     return 0
 
 

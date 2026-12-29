@@ -19,6 +19,7 @@ dependencies = ["Pillow"]
 [project.optional-dependencies]
 dnd = ["tkinterdnd2"]
 heic = ["pillow-heif"]
+midi = ["miditagger @ git+https://github.com/fordp2002/miditagger"]
 window = ["pywebview>=6.2,<7", "QtPy; sys_platform == 'linux'"]
 
 # On Linux the window also needs the system's own PyQt6 browser engine: PyPI's can't play MP4 video.

@@ -65,9 +65,64 @@ def _smf(data: bytes) -> bytes:
     return data
 
 
+# Checking, repairing and the tags of MIDI files are miditagger's work (https://github.com/fordp2002/miditagger),
+# used here as a library, so that both programs always agree.
+MIDITAGGER = "miditagger @ git+https://github.com/fordp2002/miditagger"
+
+
+class NeedsMiditagger(RuntimeError):
+    def __init__(self):
+        super().__init__("MIDI collections need miditagger, which checks MIDI files and reads their tags. Install it with: "
+                         f'pip install --user --break-system-packages "{MIDITAGGER}"')
+
+
+def miditagger():
+    """miditagger's modules: (rmid, smf)."""
+    try:
+        from miditagger import rmid, smf
+    except ImportError:
+        raise NeedsMiditagger() from None
+    return rmid, smf
+
+
+def midi_legal(d: bytes) -> tuple[bytes, list[str], str]:
+    """Is it a legal MIDI file? (the file as it should be, what was put right, what's wrong that can't be).
+    The tags are kept, and the music that can be played isn't changed."""
+    rmid, smf = miditagger()
+    try:
+        m = rmid.parse(d)
+        fixed = smf.repair(m.smf)
+    except (rmid.MidiFileError, ValueError) as e:
+        return d, [], str(e)
+    if fixed is None:
+        return d, [], ""
+    m.smf = fixed.smf
+    return m.to_bytes(), fixed.changes, ""
+
+
+def riff_info(d: bytes) -> dict:
+    """The tags of a RIFF MIDI file (its INFO list), as miditagger writes them. {} for a plain one."""
+    rmid, _smf_module = miditagger()
+    try:
+        tags = rmid.parse(d).tags
+    except rmid.MidiFileError:
+        return {}
+    out = {{"artist": "author"}.get(k, k): _text(v.encode()) for k, v in tags.items() if k != "software"}
+    out = {k: v for k, v in out.items() if v}
+    y = re.search(r"(1[89]\d\d|20\d\d)", out.pop("year", ""))
+    if y:
+        out["year"] = int(y.group(1))
+    m = re.search(r"MusicBrainz recording ([0-9a-f-]{36})", out.get("comment", ""))
+    if m:
+        out["mb_recording"] = m.group(1)
+    if out.get("title") and (out.get("author") or out.get("album")):
+        out["tagged"] = True
+    return out
+
+
 def midi_events(path: Path) -> dict | None:
     """Parse a MIDI file: header values, every event with its absolute tick, and track names."""
-    d = _smf(Path(path).read_bytes())
+    d = _smf(midi_legal(Path(path).read_bytes())[0])        # as repaired, so a damaged copy matches a sound one
     if d[:4] != b"MThd" or len(d) < 14:
         return None
     hlen = struct.unpack(">I", d[4:8])[0]
@@ -154,7 +209,8 @@ def _seconds(events: list, division: int) -> float:
 def midi_about(path: Path) -> dict:
     m = midi_events(path)
     if not m:
-        return {}
+        trouble = midi_legal(Path(path).read_bytes())[2]
+        return {"damaged": trouble} if trouble else {}
     t = m["texts"]
     standard = []
     for s in m["sysex"]:
@@ -178,6 +234,9 @@ def midi_about(path: Path) -> dict:
         y = re.search(r"(19[5-9]\d|20[0-4]\d)", out["copyright"])
         if y:
             out["year"] = int(y.group(1))
+    d = Path(path).read_bytes()
+    out.update(riff_info(d))                                # its tags, over what its tracks happen to say
+    out["damaged"] = midi_legal(d)[2]
     return {k: v for k, v in out.items() if v not in ("", [], None, 0) or k in ("midi_type",)}
 
 

@@ -31,7 +31,7 @@ def ff(*args):
 def eng(tmp_path: Path) -> Engine:
     root = tmp_path / "Music"
     write_type(root, MUSIC)
-    return Engine(Archive(root), log=lambda m: None, settings={"online_music": False})
+    return Engine(Archive(root), log=lambda m: None, settings={"online_music": False, "write_tags": True})   # off unless you ask for it
 
 
 def confirm(e):

@@ -360,24 +360,27 @@ def call(f: Func, ctx: Context) -> str:
     return ""
 
 
-WINDOWS_BAD = re.compile(r'[<>:"|?*\x00-\x1f]')
-
-
-def clean_component(text: str, windows: bool = True, ascii_only: bool = False, underscores: bool = False) -> str:
-    """Make one folder or file name safe, as Picard does with its compatibility options."""
-    s = text
+def clean_component(text: str, windows: bool = True, ascii_only: bool = False, underscores: bool = False,
+                    replacements: dict | None = None) -> str:
+    """One folder's or file's name, made safe the way Picard does it."""
     if ascii_only:
-        s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     if windows:
-        s = WINDOWS_BAD.sub("_", s)
-    if underscores:
-        s = s.replace(" ", "_")
-    s = s.strip().rstrip(".").strip()
-    return s[:200]
+        text = re.sub(r'[":*<>?|]', lambda m: (replacements or {}).get(m.group(0), "_"), text)
+    text = re.sub(r"[\x00-\x1f\u200b]", "", text)
+    text = re.sub(r"[\s_]+", "_", text.strip()) if underscores else text.strip()
+    if windows and text.endswith("."):
+        text = text[:-1] + "_"                  # Windows can't have a name ending in a dot
+    if text.startswith("."):
+        text = "_" + text[1:]                   # it would be hidden
+    while len(text.encode("utf-8", "replace")) > 230:        # most disks allow 255, with its ending
+        text = text[:-1].rstrip()
+    return text
 
 
 def render_path(script: str, metadata: dict, *, multi_join: str = "; ", dir_separator_in_values: str = "_",
-                windows: bool = True, ascii_only: bool = False, underscores: bool = False) -> tuple[list[str], set]:
+                windows: bool = True, ascii_only: bool = False, underscores: bool = False,
+                replacements: dict | None = None) -> tuple[list[str], set]:
     """Run a naming script: (path parts, unknown functions). Slashes inside tag values never make folders."""
     safe = {}
     for k, v in metadata.items():
@@ -388,5 +391,5 @@ def render_path(script: str, metadata: dict, *, multi_join: str = "; ", dir_sepa
     ctx = Context(safe, multi_join)
     text = run(parse(script), ctx)
     text = text.replace("\n", "").replace("\r", "")
-    parts = [clean_component(p, windows, ascii_only, underscores) for p in text.split("/")]
+    parts = [clean_component(p, windows, ascii_only, underscores, replacements) for p in text.split("/")]
     return [p for p in parts if p], ctx.unknown
