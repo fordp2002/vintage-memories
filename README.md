@@ -735,9 +735,13 @@ tags to **put each file in its place and keep only one of each**.
 - **Anything else waits in `Needs Tagging`**, in a folder named after the one it came from, under its own name.
   The names of a MIDI file's tracks ("Bass", "Soft Karaoke") aren't tags.
 - **To tag what's waiting,** open `Needs Tagging` in Picard or miditagger and save. Then choose **I've tagged
-  some** in the new window (under **Needs tagging**), or run `python3 -m vintage_memories tagged`. Each file is
+  some** in the new window (above the list), or run `python3 -m vintage_memories tagged`. Each file is
   filed by its new tags. It's found by its music, so it doesn't matter if your program renamed it within
   `Needs Tagging`. You can also tag your own copies and add them again.
+- **Picard can move and rename files in the collection too.** Choose **I've tagged some** afterwards. Files it has
+  moved are found by their music, wherever in the collection they are, and keep their captions, tags and history.
+  Until then the archive check says where each one is now. Vintage Memories files its own copies by the same Picard
+  script, so they normally stay where Picard put them.
 - **Of two copies of the same music, the tagged one is kept,** whichever came first. If both are tagged, but
   differently, the one tagged last is kept (for music, only if it's the same album).
 - **Your tags aren't changed.** Files are kept exactly as you tagged them, unless you switch on writing details

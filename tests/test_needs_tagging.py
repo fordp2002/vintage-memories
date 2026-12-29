@@ -349,3 +349,78 @@ def test_from_the_command_line(tmp_path, capsys):
     eng.a.close()
     assert main(["--archive", str(eng.a.root), "tagged"]) == 0
     assert (eng.a.root / PLACE).exists() and "0 still to tag" in capsys.readouterr().out
+
+
+def xmps(eng):
+    return sorted(p.relative_to(eng.a.root).as_posix() for p in (eng.a.root / "Music").rglob("*.xmp"))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("rebuilt", [False, True])
+@pytest.mark.parametrize("to", ["Music/ABBA/1996 Forever Gold/1 Dancing Queen.mp3", "Music/ABBA/Forever Gold (1996)/01 Waterloo.mp3"])
+def test_music_moved_by_picard_is_found(tmp_path, rebuilt, to):
+    eng = make("music", tmp_path)
+    tone(tmp_path / "p.mp3", 440, 3)
+    eng.import_paths([as_picard(tmp_path / "p.mp3", tmp_path / "in" / "a.mp3")])
+    eng.set_caption(only(eng)["id"], "Our wedding dance")
+    eng.save()
+    old = eng.a.abs(only(eng)["lib_path"])
+    new = eng.a.root / to
+    new.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(old, new)
+    if "Waterloo" in to:                                        # moved to just where its new tags would put it
+        shutil.copy(as_picard(new, tmp_path / "t.mp3", title="Waterloo"), new)
+    eng.save()                                                  # what's known about it isn't thrown away
+    assert xmps(eng) == [eng.a.rel(old) + ".xmp"]
+    if rebuilt:
+        assert "Description without its file" in eng.rebuild_from_files()["problems"][0]
+        eng.save()
+        assert xmps(eng) == [eng.a.rel(old) + ".xmp"]
+    r = eng.check()
+    assert not r["problems"] and f"is now {to}" in r["notes"][0]
+    s = eng.take_tagged()
+    place = "Music/ABBA/Forever Gold (1996)/01 " + ("Waterloo" if "Waterloo" in to else "Dancing Queen") + ".mp3"
+    assert (s.found, s.problems) == (1, []) and files(eng) == [place] and xmps(eng) == [place + ".xmp"]
+    assert only(eng)["caption"] == "Our wedding dance" and not eng.check()["problems"]
+    assert not (eng.a.root / "Music/ABBA/1996 Forever Gold").exists()
+    s = eng.import_paths([tmp_path / "in" / "a.mp3"])
+    assert (s.added, s.duplicates) == (0, 1)
+
+
+@needs_ffmpeg
+def test_two_albums_with_one_recording_both_moved(tmp_path):
+    eng = make("music", tmp_path)
+    tone(tmp_path / "p.mp3", 440, 3)
+    eng.import_paths([as_picard(tmp_path / "p.mp3", tmp_path / "in" / "a.mp3"), as_picard(tmp_path / "p.mp3", tmp_path / "in" / "b.mp3", **HITS)])
+    for it in eng.cat.items("1"):
+        eng.set_caption(it["id"], it["lib_path"])
+    eng.save()
+    # names in the other order, so that they'd be swapped if only the music were compared
+    for it, name in zip(sorted(eng.cat.items("1"), key=lambda i: i["lib_path"]), ("z.mp3", "a.mp3")):
+        os.rename(eng.a.abs(it["lib_path"]), eng.a.root / "Music" / name)
+    assert eng.take_tagged().found == 2
+    assert all(i["caption"] == i["lib_path"] for i in eng.cat.items("1")) and len(files(eng)) == 2
+
+
+def test_midi_moved_by_another_program(tmp_path):
+    eng = make("midi", tmp_path)
+    eng.import_paths([put(tmp_path / "in", "a.mid", tagged(FLYING, **TAGS))])
+    eng.save()
+    os.rename(eng.a.root / PLACE, eng.a.root / "MIDI" / "moved.mid")
+    put(eng.a.root / "MIDI", "stranger.mid", midi(True, "Another", ppq=192))    # never added: left alone
+    s = eng.take_tagged()
+    assert s.found == 1 and not s.problems and files(eng) == [PLACE, "MIDI/stranger.mid"]
+
+
+def test_a_file_that_is_really_gone_keeps_its_description(tmp_path):
+    eng = make("midi", tmp_path)
+    eng.import_paths([put(tmp_path / "in", "a.mid", tagged(FLYING, **TAGS))])
+    eng.save()
+    (eng.a.root / PLACE).unlink()
+    eng.save()
+    eng.rebuild_from_files()
+    eng.save()
+    assert (eng.a.root / (PLACE + ".xmp")).exists() and "Missing: Flying" in eng.check()["problems"][0]
+    eng.discard([only(eng)["id"]])                              # its description goes once you say so
+    eng.save()
+    assert not (eng.a.root / (PLACE + ".xmp")).exists()

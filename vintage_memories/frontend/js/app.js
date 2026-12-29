@@ -78,7 +78,8 @@ VM.app = (function ()
 		$("view-count").textContent = data.groups ? VM.ui.count(n, "suggestion") : VM.ui.count(n, "item");
 		$("view-note").textContent = data.note;
 		$("view-note").hidden = !data.note;
-		$("tagged").hidden = view !== "held" || (library || {}).held_name !== "Needs Tagging";
+		// also above Everything: files your program has moved may be the only thing to see to
+		$("tagged").hidden = (library || {}).held_name !== "Needs Tagging" || !library.total || (view !== "all" && view !== "held");
 		$("check-tags").hidden = !(library || {}).music || !library.total || (view !== "all" && view !== "held");
 		controls();
 		VM.grid.render(data, { keep: keep, newest: newest[orderKey()], by: groupBy() });

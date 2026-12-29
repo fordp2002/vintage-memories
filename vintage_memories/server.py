@@ -622,7 +622,8 @@ def take_tagged(s: Session, body: dict) -> dict:
     def work(eng, progress, stopping):
         r = eng.take_tagged(progress, stopping)
         left = len(eng.held())
-        return {"text": f"{r.retagged} filed by their tags. {left} still to tag.", "added": 0,
+        found = f" {r.found} found where your program had moved them." if r.found else ""
+        return {"text": f"{r.retagged} filed by their tags.{found} {left} still to tag.", "added": 0,
                 "problems": r.problems[:50], "more_problems": max(0, len(r.problems) - 50), "notes": [], "event": None}
     if s.engine.a.kind not in TAGGED:
         raise Refused("Only music and MIDI collections are filed by their tags.")

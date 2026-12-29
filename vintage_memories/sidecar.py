@@ -299,6 +299,11 @@ def _walk(root: Path, pattern_suffix: str):
                 yield Path(dirpath) / f
 
 
+def files_in(root: Path) -> list[Path]:
+    """Every file in the archive proper (not originals, pages and the like, nor in hidden folders)."""
+    return sorted(p for p in _walk(root, "") if not any(x.startswith(".") for x in p.relative_to(root).parts[:-1]))
+
+
 def sync(eng) -> int:
     """Bring every description file beside the files up to date. Returns how many were written."""
     a, cat = eng.a, eng.cat
@@ -306,9 +311,11 @@ def sync(eng) -> int:
         return 0
     written = 0
     expected = set()
+    missing = set()
     for it in cat.items("packed=0 AND lib_path IS NOT NULL"):
         lib = a.abs(it["lib_path"])
         if not lib.exists():
+            missing.add(it["sha256"])           # moved by another program, say: what's known about it is kept
             continue
         text = xmp_text(eng, item_record(eng, it["id"]), it["id"])
         path = a.sidecar_of(lib)
@@ -319,7 +326,10 @@ def sync(eng) -> int:
                 written += 1
             cat.run("UPDATE items SET sidecar_sha=? WHERE id=?", (sha, it["id"]))
     for path in list(_walk(a.root, ".xmp")):
-        if path not in expected and read_record(path) is not None:
+        if path not in expected and (rec := read_record(path)) is not None:
+            sha = rec.get("sha256")
+            if sha in missing or not (cat.one("SELECT 1 FROM items WHERE sha256=?", (sha,)) or cat.find_prints("bytes", sha)):
+                continue                        # the only description of something whose file isn't there
             path.unlink()                       # left behind by something moved or discarded
             a._prune(path.parent)
     events = set()
@@ -418,6 +428,7 @@ def _load(eng, progress) -> dict:
             tags.tag_event(eid, tags.make_exact(t["kind"], t["path"]), t.get("source", "you"))
     # items
     found = []
+    gone = {d.get("prints", {}).get("bytes") for d in _load_json(a.root / DISCARDED_FILE).get("discarded", [])}
     for path in _walk(a.root, ".xmp"):
         rec = read_record(path)
         if rec is None:
@@ -425,9 +436,11 @@ def _load(eng, progress) -> dict:
         lib = path.with_name(path.name[:-4])
         if not lib.exists():
             problems.append(f"Description without its file: {a.rel(path) if not a.read_only else path}")
-            continue
+            if rec["sha256"] in gone:
+                continue
         found.append((lib, path, rec))
-    found.sort(key=lambda x: (x[2].get("attachment_of") is not None, x[2].get("date", "")))
+    # one whose file isn't there is still listed, as missing, unless the same thing is described where it is
+    found.sort(key=lambda x: (x[2].get("attachment_of") is not None, not x[0].exists(), x[2].get("date", "")))
     by_sha: dict[str, int] = {}
     for n, (lib, path, rec) in enumerate(found):
         if progress:

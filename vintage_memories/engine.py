@@ -109,6 +109,7 @@ class Summary:
     damaged: int = 0                                        # and those that couldn't be: in Needs Repair
     needs_tagging: int = 0                                  # of those added, not tagged your way yet
     retagged: int = 0                                       # already there, now with your tags
+    found: int = 0                                          # moved or renamed by your own program, and found again
     raw_pairs: int = 0                                      # RAW files put with the JPEG of the same shot
     raw_pairs_left: int = 0                                 # one of a RAW and JPEG pair not kept, as chosen
     trips: int = 0                                          # trips found among posts, made into events
@@ -130,6 +131,8 @@ class Summary:
             parts.append(f"{self.duplicates} already in the archive")
         if self.retagged:
             parts.append(f"{self.retagged} filed again by the tags you've given them")
+        if self.found:
+            parts.append(f"{self.found} found where your own program had moved them")
         if self.enriched:
             parts.append(f"{self.enriched} already there now have more detail")
         if self.turned_away:
@@ -654,16 +657,63 @@ class Engine:
         c = COLLECTIONS[self.a.kind].content(path)
         return {"content": f"{self.a.kind}:{c}"} if c else {}
 
+    def _find_moved(self, cancel: CancelFn | None = None) -> dict[int, Path]:
+        """Where files of this collection are now that another program (Picard, saving) has moved or renamed:
+        item -> file. They're known by their music. Those in Needs Tagging are found by take_tagged itself."""
+        rows = [r for r in self.cat.items(TOP) if not r["packed"] and r["lib_path"]]
+        missing = {r["id"]: r for r in rows if not self.a.abs(r["lib_path"]).exists()}
+        out: dict[int, Path] = {}
+        if not missing:
+            return out
+        mine = {r["lib_path"] for r in rows}
+        prints_of = {i: self.cat.prints_of("item", i) for i in missing}
+        maybe = []
+        for p in sidecar.files_in(self.a.root):
+            if cancel and cancel():
+                return out
+            right = kind_of(p) == AUDIO if self.a.kind == MUSIC else p.suffix.lower() in COLLECTIONS[self.a.kind].extensions
+            rel = self.a.rel(p)
+            if not right or rel in mine or is_junk(p) or rel.split("/")[0] in (self.a.held_in, self.a.NEEDS_REPAIR):
+                continue
+            try:
+                now = self._music_prints(p)
+                same = [i for i, have in prints_of.items() if any(have.get(k) and have.get(k) == v for k, v in now.items())]
+                if same:
+                    maybe.append((p, same, self._album_of(self._tags_of(p)) if self.a.kind == MUSIC else None))
+            except Exception as e:
+                self.log(f"{rel}: {e}")
+        # the same recording may be on two albums, and both moved: first those that are surely the one
+        for sure in (True, False):
+            for p, same, album in maybe:
+                left = [i for i in same if i not in out and (not sure or self.a.kind != MUSIC or
+                                                             self._album_of_item(missing[i]) == album)]
+                if left and p not in out.values():
+                    out[left[0]] = p
+        return out
+
     def take_tagged(self, progress: ProgressFn | None = None, cancel: CancelFn | None = None) -> Summary:
         """You've tagged files in the archive itself, in Needs Tagging or where they were filed, with your own
-        program: file them by their tags now. Files it renamed or moved within Needs Tagging are found by
-        their music."""
+        program: file them by their tags now. Files it renamed or moved are found by their music, wherever in
+        the collection they are."""
         s = Summary()
         if self.a.kind not in TAGGED or self.a.read_only:
             return s
         if self.a.kind == "midi":
             formats.miditagger()
         s.moved = self.follow_picard()
+        if progress:
+            progress(0, 0, "Looking for files your program has moved")
+        for i, p in self._find_moved(cancel).items():
+            was = self.a.abs(self.cat.item(i)["lib_path"])
+            try:
+                self.cat.update_item(i, lib_path=self.a.rel(p))     # it's there now, whatever happens next
+                self._take_tags(i, p)
+                s.found += 1
+                for d in (was.parent, p.parent):
+                    if d.exists():
+                        self.a._prune(d)
+            except Exception as e:
+                s.problems.append(f"{self.a.rel(p)}: {e}")
         rows = [r for r in self.cat.items(TOP) if not r["packed"] and r["lib_path"]]
         mine = {self.a.abs(r["lib_path"]) for r in rows}
         moved = []
@@ -3692,6 +3742,11 @@ class Engine:
                     notes.append(f"Retagged by another program (the music itself is unchanged): {it['lib_path']}")
             self.save()
         r = self.a.check(progress, cancel)
+        if self.a.kind in TAGGED:
+            for i, p in self._find_moved(cancel).items():
+                it = self.cat.item(i)
+                r["problems"] = [x for x in r["problems"] if not (x.startswith("Missing: ") and x.endswith(f" should be at {it['lib_path']}"))]
+                notes.append(f"Moved by another program: {it['lib_path']} is now {self.a.rel(p)}. Choose “I’ve tagged some” to have that noted")
         r["notes"] = notes
         for it in self.cat.items("packed=0 AND lib_path IS NOT NULL"):
             lib = self.a.abs(it["lib_path"])

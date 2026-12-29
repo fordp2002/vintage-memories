@@ -32,6 +32,7 @@ The README explains every feature in detail, and says plainly that it MAY not wo
   2. Discarded files leave a fingerprint, so they are turned away if offered again.
   3. Versions of the same work are packed together.
   4. Context improves over time.
+- **A missing file keeps its description:** `sidecar.sync` removes a description only when the thing is known to be elsewhere or discarded, and a rebuild lists it as missing.
 - **Truth beside the files:** the source of truth is the XMP sidecars, with an `<ae:Record>` JSON record. The SQLite database is only a cache for speed. It MUST be discardable and rebuildable, with tests proving it.
 - **Never change offered files.** Plain words in the interface. Nothing is assumed.
 - **Commercial or personal:** if a recording can't be confirmed as commercial, it goes to the held "To Decide" area (in music and MIDI collections, "Needs Tagging"). Example: the user engineered a friend's own CD, which is precious personal material.
@@ -80,7 +81,7 @@ The project is in `vintage_memories/`, with tests in `tests/`.
 
 ### Tests
 
-287 tests pass with `pytest -q` (about two minutes in one go, or under one if the files are split between three runs at once; they need ffmpeg and git, and the MIDI ones need miditagger). `tests/conftest.py` stops them following the Picard settings of whoever runs them.
+294 tests pass with `pytest -q` (about two minutes in one go, or under one if the files are split between three runs at once; they need ffmpeg and git, and the MIDI ones need miditagger). `tests/conftest.py` stops them following the Picard settings of whoever runs them.
 
 ## 4. Planned requirements, not built yet
 
@@ -445,6 +446,8 @@ The user is undecided whether many small files (for example, one .eml per email)
 The user has several old drives to take in, holding much the same things as each other. The aim is few decisions by hand, not saved space. How each part works for people is in the README; this is what was decided, and where it is.
 
 - **Curate, don't tag.** The user tags with MusicBrainz Picard and with their own [miditagger](https://github.com/fordp2002/miditagger), used here as a library. Tags are only used to file things and to keep one of each. `collection.lacks` says what a file still needs; anything untagged waits in `Needs Tagging`, and MIDI that can't be repaired in `Needs Repair`. `Engine.take_tagged` (`tagged`) files what has been tagged since.
+- **What Picard can do, we don't build** (the user, 29 December 2026). The exception is filing the collection's own copies: they are copies, so they have to be put somewhere, and that follows the user's script, including when the script changes. If Picard moves or renames files inside a collection, `_find_moved` finds them by their music.
+- **Built for the user first.** It is shared in case it helps others, who may offer pull requests, but features aren't added for them.
 - **Of two copies, the tagged one is kept** (`_better_tags`).
 - **The one exception to "nothing twice":** the same recording on another album, release, disc or track is kept as a real file, never a link (`_album_of`, `_apart`, `_certain_music`).
 - **Music is filed as Picard.ini says,** with nothing to set up (`picard.to_follow`, `Engine.follow_picard`; `music.naming_parts` runs the script). The collection keeps its own copy of the settings in `.archive-tagging.json`. Names matched Picard 2.13.3's own on 1,111 real files.
@@ -458,8 +461,6 @@ The user has several old drives to take in, holding much the same things as each
 
 Waiting for the user to decide:
 
-- **When Picard's naming changes,** files already in a collection move at the next adding, without asking. Should it ask first?
-- **Picard settings elsewhere:** look in Flatpak and Snap folders, read Picard's option profiles, and warn about parts of a script that would come out blank.
 - **Karaoke files (`.kar`):** should their own title and artist lines count as tags?
 - **MIDI in an old Mac wrapper:** unwrapping belongs in miditagger, which is the user's own repo, so ask first.
 - **The same track of the same album in two encodings:** keep both, with the better one in the album?
