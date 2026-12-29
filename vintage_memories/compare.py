@@ -27,10 +27,10 @@ from hashlib import sha256
 from pathlib import Path
 
 from . import fingerprints as fp
-from . import formats, projects
+from . import formats, progsettings, projects
 from .collection import COLLECTIONS, FAMILY, MUSIC, TAGGED, TYPES, read_type
 from .engine import COVER_NAMES, Engine
-from .kinds import AUDIO, CONTAINERS, EXT_KIND, JUNK_DIRS, OTHER, PHOTO, VIDEO, is_junk
+from .kinds import AUDIO, CONTAINERS, EXT_KIND, JUNK_DIRS, OTHER, PHOTO, SETTINGS, VIDEO, is_junk
 from .library import Archive
 from .sample import _systems, collections_for, size, type_of
 
@@ -151,6 +151,8 @@ class _Archives:
                 out[AUDIO] = fp.audio_hashes(path)
             elif k in (PHOTO, VIDEO) and self.takes(FAMILY):
                 out[k] = fp.take(path, k)
+            elif progsettings.is_settings(path) and self.takes(FAMILY) and (c := progsettings.content(path)):
+                out[SETTINGS] = {"content": c}
             for c in collections_for(ext):
                 if c != MUSIC and COLLECTIONS[c].content and self.takes(c):
                     v = COLLECTIONS[c].content(path)
@@ -171,7 +173,7 @@ class _Archives:
             if prints:
                 want.update(prints.get(eng.a.kind) or (prints.get(AUDIO) if eng.a.kind == MUSIC else None) or {})
                 if eng.a.kind == FAMILY:
-                    for k in (AUDIO, PHOTO, VIDEO):
+                    for k in (AUDIO, PHOTO, VIDEO, SETTINGS):
                         want.update(prints.get(k) or {})
             hit = eng._certain(want)
             if hit and eng.a.kind == MUSIC and path:        # the same recording on another album is another track
@@ -211,8 +213,10 @@ def _hash(f) -> str:
     return h.hexdigest()
 
 
-def _goes_to(ext: str) -> str:
-    """The sort of archive that would take it, going by its ending."""
+def _goes_to(ext: str, name: str) -> str:
+    """The sort of archive that would take it, going by its name."""
+    if progsettings.which(name.replace(" → ", "/")):
+        return TYPES[FAMILY]
     c = collections_for(ext)
     if c:
         return TYPES[c[0]]
@@ -286,7 +290,7 @@ def _compare(files: list[Path], known: _Archives, r: Report, work: Path, progres
 
     def note(sha: str, name: str, n: int, ext: str, got) -> None:
         if got is None:
-            got = (AGAIN if sha in first else NEW, _goes_to(ext))
+            got = (AGAIN if sha in first else NEW, _goes_to(ext, name))
             first.add(sha)
         r.files.append(Found(name, n, *got))
 

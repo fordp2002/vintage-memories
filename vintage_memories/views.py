@@ -16,7 +16,7 @@ from .catalogue import TOP
 from .collection import COLLECTIONS as COLLECTION_TYPES, FAMILY, MUSIC, TYPES
 from .dates import SOURCE_NAMES
 from .engine import HOLD_DAYS, RAW_ENDS
-from .kinds import (AUDIO, CHOOSABLE, CORRESPONDENCE, CREATIVE, DOCUMENT, KIND_NAMES, OTHER, PHOTO, PLAYLIST,
+from .kinds import (AUDIO, CHOOSABLE, CORRESPONDENCE, CREATIVE, DOCUMENT, KIND_NAMES, OTHER, PHOTO, PLAYLIST, SETTINGS,
                     RAW_PHOTOS, VIDEO)
 from .places import describe_position, map_link
 from .site import date_range, nice_date
@@ -25,7 +25,7 @@ from .tags import connection_text
 KIND_GROUPS = [(PHOTO, "Photos and Videos", (PHOTO, VIDEO)), (CORRESPONDENCE, "Correspondence", (CORRESPONDENCE,)),
                (DOCUMENT, "Documents", (DOCUMENT,)), (CREATIVE, "Creative Work", (CREATIVE,)),
                (AUDIO, "Sound and Music", (AUDIO,)), (PLAYLIST, "Playlists", (PLAYLIST,)),
-               (OTHER, "Other Files", (OTHER,))]
+               (SETTINGS, "Program Settings", (SETTINGS,)), (OTHER, "Other Files", (OTHER,))]
 
 SUGGESTION_WORDS = {"time": "Taken together", "folder": "From one folder", "place": "Same place",
                     "conversation": "Conversation"}
@@ -45,7 +45,7 @@ def media_of(item) -> dict:
 
 
 def needs_look(eng) -> list:
-    return eng.cat.items(f"{TOP} AND (problem != '' OR date_source='file')")
+    return eng.cat.items(f"{TOP} AND (problem != '' OR (date_source='file' AND kind != '{SETTINGS}'))")
 
 
 def show_as(item) -> str:
@@ -127,7 +127,7 @@ def _detail_line(eng, item, m: dict) -> str:
 def entry(eng, item, inside: bool = False) -> dict:
     """One item, with just enough to show it among others. A post (see posts.py) comes with what it says
     and its pictures, so that it can be shown as one card."""
-    out = {"id": item["id"], "title": item["title"], "date": item["date"], "guessed": item["date_source"] == "file",
+    out = {"id": item["id"], "title": item["title"], "date": item["date"], "guessed": item["date_source"] == "file" and item["kind"] != SETTINGS,
            "kind": item["kind"], "event": item["event_id"], "ext": Path(item["lib_path"] or item["name"]).suffix[1:],
            "thumb": bool(item["thumb"]), "problem": bool(item["problem"])}
     info = json.loads(item["printinfo"] or "{}")
@@ -266,6 +266,11 @@ def _facts(eng, item, m: dict) -> list[list[str]]:
                                               "WHERE a.email_id=? ORDER BY a.seq", (item["id"],))]
         if shown:
             facts.append(["Pictures", ", ".join(shown)])
+    own = m.get("settings")
+    if isinstance(own, dict):
+        facts += [["Program", own["program"]]] + [list(f) for f in own.get("facts", [])]
+        if own.get("private"):
+            facts.append(["Private", "It may hold passwords or sign-in details, so it's left out of anything you send."])
     if item["is_email"]:
         facts += [["From", item["email_from"]], ["To", item["email_to"]]]
         kids = eng.cat.children(item["id"])

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import progsettings
+
 PHOTO = "photo"
 VIDEO = "video"
 AUDIO = "audio"
@@ -15,6 +17,7 @@ CORRESPONDENCE = "correspondence"
 CREATIVE = "creative"
 OTHER = "other"
 PLAYLIST = "playlist"
+SETTINGS = "settings"         # a program's, see progsettings.py
 
 KIND_NAMES = {
     PHOTO: "Photo",
@@ -24,11 +27,12 @@ KIND_NAMES = {
     CORRESPONDENCE: "Correspondence",
     CREATIVE: "Creative work",
     PLAYLIST: "Playlist",
+    SETTINGS: "Program settings",
     OTHER: "Other file",
 }
 
 # Kinds a person can choose for an item in the GUI.
-CHOOSABLE = [PHOTO, VIDEO, AUDIO, DOCUMENT, CORRESPONDENCE, CREATIVE, PLAYLIST, OTHER]
+CHOOSABLE = [PHOTO, VIDEO, AUDIO, DOCUMENT, CORRESPONDENCE, CREATIVE, PLAYLIST, SETTINGS, OTHER]
 
 EXT_KIND: dict[str, str] = {}
 for _k, _exts in {
@@ -93,6 +97,8 @@ def looks_like_eml(path: Path) -> bool:
 def kind_of(path: Path, name: str | None = None) -> str:
     """Best guess at what kind of thing a file is."""
     ext = Path(name or path.name).suffix.lower()
+    if progsettings.is_settings(path, name):
+        return SETTINGS
     if ext in EXT_KIND:
         return EXT_KIND[ext]
     if ext in CONTAINERS:

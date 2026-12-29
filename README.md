@@ -907,6 +907,29 @@ a note of where the project is online instead of a copy (see the review below).
 
 Snapshots at all, and including the history, are in **Archive ▸ Settings**.
 
+## Programs' settings
+
+Some settings files hold years of choices that are nowhere else: how you had your music named, or your editor
+just so. A family archive recognises those of a number of programs (MusicBrainz Picard, Mp3tag, Audacity, Reaper,
+VLC, GIMP, Git, Vim, Emacs, Visual Studio Code, Notepad++, the command line, FileZilla, SSH and others) and keeps
+them in **Program Settings**, by program and date:
+
+```
+Program Settings/MusicBrainz Picard/2025-02-10 Picard.ini
+Program Settings/MusicBrainz Picard/2025-11-04 Picard.ini
+```
+
+- **Each different one is kept, side by side,** as the one you want back may not be the newest. They're exactly as
+  they were, so the program can read them again. (Two of Picard's that differ only in where its windows were count
+  as the same.)
+- **For Picard you're shown what's in it:** the version, the naming script in use, and whether you'd changed it.
+- **Passwords.** Settings can hold passwords or sign-in details. Any that seem to are marked private, and are left
+  out of a section you send to someone. None of your settings go on the family pages. This goes by the words in the
+  file, so look for yourself before giving one to anybody. The archive itself isn't encrypted.
+- **Anything else** is with Other Files, as before. Change its type to **Program settings** if it belongs here.
+
+The programs are listed in `vintage_memories/progsettings.py`, one row each.
+
 ## The review at the end of adding
 
 When something added has options, Vintage Memories does the usual thing (the first option) and, when

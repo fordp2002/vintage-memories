@@ -29,7 +29,8 @@ from urllib.parse import quote
 from . import GENERATOR
 from .catalogue import Catalogue
 from .dates import parse_iso
-from .kinds import AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, OTHER, PHOTO, RAW_PHOTOS, VIDEO
+from . import progsettings
+from .kinds import AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, OTHER, PHOTO, RAW_PHOTOS, SETTINGS, VIDEO
 
 def post_source(item) -> str:
     """'Facebook' (say) if the item is a post (see posts.py), otherwise ''."""
@@ -52,6 +53,7 @@ KIND_FOLDERS = {
     CORRESPONDENCE: "Correspondence",
     CREATIVE: "Creative Work",
     "playlist": "Playlists",
+    SETTINGS: "Program Settings",
     OTHER: "Other Files",
 }
 
@@ -353,6 +355,10 @@ class Archive:
         if is_collection(self.kind):
             return self._collection_path(item)
         dt = parse_iso(item["date"])
+        if item["kind"] == SETTINGS:            # by program, then by date: the newest isn't always the one you want
+            import json as _json
+            program = (_json.loads(item["media"] or "{}").get("settings") or {}).get("program") or progsettings.OTHERS
+            return self.root / KIND_FOLDERS[SETTINGS] / safe_name(program) / f"{dt:%Y-%m-%d} {safe_name(item['name'])}"
         if item["event_id"]:
             folder = self.root / "Events" / self.event_folder(item["event_id"])
         elif item["kind"] in (PHOTO, VIDEO):

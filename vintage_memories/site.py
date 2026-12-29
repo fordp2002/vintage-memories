@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import ENGINE_NAME, GENERATOR
-from .kinds import AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, KIND_NAMES, OTHER, PHOTO, VIDEO
+from .kinds import AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, KIND_NAMES, OTHER, PHOTO, SETTINGS, VIDEO
 from .catalogue import TOP
 from .tags import connection_text
 from .library import MONTHS, Archive
@@ -245,6 +245,11 @@ class SiteBuilder:
                     + "".join(rows) + "</table>")
             write(f"{stem}.html", self.page(it["title"], f"Playlist &middot; {esc(nice_date(it['date']))}", body, 1))
 
+    @staticmethod
+    def for_family(item) -> bool:
+        """Programs' settings are kept for you: they'd mean nothing to the family, and may hold passwords."""
+        return item["kind"] != SETTINGS and not (json.loads(item["media"] or "{}").get("settings") or {}).get("private")
+
     def build(self) -> Path:
         if self.a.kind == "music":
             return self.build_music()
@@ -254,7 +259,7 @@ class SiteBuilder:
         cat = self.a.cat
         pages = self.a.pages
         pages.mkdir(parents=True, exist_ok=True)
-        top = cat.items(TOP)
+        top = [i for i in cat.items(TOP) if self.for_family(i)]
         events = cat.events()
         written = set()
 
@@ -317,12 +322,12 @@ class SiteBuilder:
         kind_pages = []
         for k in self.tags.kinds():
             all_tags = self.a.cat.q("SELECT * FROM tags WHERE kind_id=?", (k["id"],))
-            counts = {t["id"]: len(self.tags.items_with(t["id"])) for t in all_tags}
+            counts = {t["id"]: len([i for i in self.tags.items_with(t["id"]) if self.for_family(i)]) for t in all_tags}
             used = [t for t in all_tags if counts[t["id"]]]
             if not used:
                 continue
             for t in used:
-                items = self.tags.items_with(t["id"])
+                items = [i for i in self.tags.items_with(t["id"]) if self.for_family(i)]
                 label = self.tags.label(t["id"])
                 visual = [i for i in items if i["kind"] in (PHOTO, VIDEO)]
                 rest = [i for i in items if i["kind"] not in (PHOTO, VIDEO)]

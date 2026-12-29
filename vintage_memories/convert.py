@@ -211,6 +211,8 @@ def _wordstar(src: Path, name: str, work: Path) -> Conversion:
 def convert(src: Path, name: str, kind: str, work: Path, video_opts: dict | None = None) -> Conversion:
     ext = Path(name).suffix.lower()
     work.mkdir(parents=True, exist_ok=True)
+    if kind == "settings":
+        return Conversion()                     # its program has to be able to read it
     try:
         if ext in TO_PDF:
             return _office(src, name, work, "pdf")

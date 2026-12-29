@@ -39,6 +39,7 @@ from . import fingerprints as fp
 from . import music
 from . import musicbrainz
 from . import photometa
+from . import progsettings
 from . import location
 from . import places
 from . import sidecar
@@ -48,7 +49,7 @@ from .catalogue import TOP
 from .convert import convert
 from .dates import file_date, find_date, iso, parse_iso, utc_now
 from .emails import MessageSummary, message_bytes, render
-from .kinds import (AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, JUNK_DIRS, OTHER, PHOTO, PLAYLIST, RAW_PHOTOS, VIDEO, is_cover, is_junk, kind_of,
+from .kinds import (AUDIO, CORRESPONDENCE, CREATIVE, DOCUMENT, JUNK_DIRS, OTHER, PHOTO, PLAYLIST, RAW_PHOTOS, SETTINGS, VIDEO, is_cover, is_junk, kind_of,
                     looks_like_eml, looks_like_mbox)
 from .library import Archive, copy_dated, safe_name, sha256_file
 from .site import SiteBuilder
@@ -442,6 +443,8 @@ class Engine:
         if hit:
             return self._known(hit, {"bytes": sha}, path, name, origin, mtime, event_id, k, s)
         prints = fp.take(path, k)
+        if k == SETTINGS and (c := progsettings.content(path)):
+            prints["content"] = c
         hit = self._certain(prints)
         if hit:
             return self._known(hit, {"bytes": sha}, path, name, origin, mtime, event_id, k, s)
@@ -451,6 +454,8 @@ class Engine:
         item_id = self.cat.add_item(sha, name, Path(name).stem, k, iso(dt), source, event_id=event_id,
                                     parent_id=parent_id, file_date=file_date(mtime))
         self.cat.add_source(item_id, origin, self._offered)
+        if k == SETTINGS:
+            self._about_settings(item_id, path)
         self._store_file(item_id, path, name, k, sha, s)
         if k == PHOTO:
             self._gps_rollover(item_id)                 # a camera that set its clock from GPS, 1024 weeks out
@@ -2374,8 +2379,23 @@ class Engine:
         self.cat.update_item(item_id, date=iso(dt), date_source="user")
         self.a.place(item_id)
 
+    def _about_settings(self, item_id: int, path: Path) -> None:
+        """Whose settings these are, what's in them, and whether they seem to hold a password (progsettings.py)."""
+        origin = (self.cat.sources(item_id) or [str(path)])[0].replace(" → ", "/")
+        info = progsettings.about(path, origin)
+        it = self.cat.item(item_id)
+        self.cat.update_item(item_id, media=json.dumps({**json.loads(it["media"] or "{}"), "settings": info}),
+                             caption=it["caption"] or progsettings.in_words(info))
+
+    def is_private(self, item_id: int) -> bool:
+        """Does it, or an earlier version kept with it, seem to hold passwords?"""
+        return any((json.loads(r["media"] or "{}").get("settings") or {}).get("private")
+                   for r in self.cat.items("id=? OR version_of=?", (item_id, item_id)))
+
     def set_kind(self, item_ids: list[int], kind: str) -> None:
         for i in item_ids:
+            if kind == SETTINGS and (lib := self.a.abs(self.cat.item(i)["lib_path"])):
+                self._about_settings(i, lib)
             self.cat.update_item(i, kind=kind)
             self.a.place(i)
 
@@ -3053,7 +3073,7 @@ class Engine:
         if not any((dest_root / n).exists() for n in (".archive-collection.json", ".vintage-memories", ".archive-engine")):
             raise ValueError(f"{dest_root} isn't a Vintage Memories archive")
         with tempfile.TemporaryDirectory(dir=self.a.tmp) as work:
-            section = self.export_section(item_ids, Path(work) / "section", title="Moved")
+            section = self.export_section(item_ids, Path(work) / "section", title="Moved", private=True)
             if read_type(section) != read_type(dest_root):
                 (section / ".archive-collection.json").unlink(missing_ok=True)   # take the other archive's ways
             other = Engine(Archive(dest_root), log=self.log, settings=self.settings)
@@ -3364,12 +3384,20 @@ class Engine:
         return [r["id"] for r in self.cat.items(TOP)]
 
     def export_section(self, item_ids: list[int], dest: Path, title: str = "", make_zip: bool = False,
-                       progress=None, cancel=None) -> Path:
-        """Make a small archive of its own from some items, keeping everything known about them."""
+                       progress=None, cancel=None, private: bool = False) -> Path:
+        """Make a small archive of its own from some items, keeping everything known about them. Settings that
+        may hold passwords are left out, unless private is set (when it stays with you)."""
         from .library import Archive
         dest = Path(dest)
         if dest.exists() and any(dest.iterdir()):
             raise ValueError(f"{dest} isn't empty: choose a new folder for the section")
+        if not private:
+            kept = [i for i in item_ids if not self.is_private(i)]
+            if len(kept) < len(item_ids):
+                self.log(f"Left out {len(item_ids) - len(kept)} settings file(s) that may hold passwords.")
+            if item_ids and not kept:
+                raise ValueError("These may hold passwords, so they aren't put in a section to send.")
+            item_ids = kept
         self.save()
         from .collection import FAMILY, write_type
         from . import picard
